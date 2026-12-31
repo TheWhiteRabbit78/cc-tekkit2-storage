@@ -210,11 +210,11 @@ local function autoTake()
 end
 
 local act = {}
-function act.take(k)
+function act.take(k, amount)
   local t = items[k]
   if not t then return end
   if not invOk then return say("Can't reach your inventory") end
-  local want, got, spare = math.min(st.amount, t.max > 1 and st.amount or 1), 0, false
+  local want, got, spare = math.min(amount or st.amount, t.max > 1 and 64 or 1), 0, false
   local handle = getInv()
   for _, u in ipairs(t.units) do
     while got < want and u.count > 1 do -- the last one stays, so the unit remembers its item
@@ -478,11 +478,56 @@ local function painter()
     end
   end
 end
-local missing = {}
+
+-- ---------- pocket computer ----------
+local PROTO = "cc-storage"
+local radioOn = false
+local function openRadio()
+  radioOn = false
+  for side in pairs(SIDES) do
+    if peripheral.getType(side) == "modem" and peripheral.call(side, "isWireless") then
+      rednet.open(side)
+      radioOn = true
+    end
+  end
+end
+local listText, rev = nil, os.time() * 1000
+local function reply(id, note, haveRev)
+  local l = {}
+  for _, t in ipairs(order) do
+    l[#l + 1] = table.concat({ t.key, t.tag or "", t.name, t.mod, t.stored, you[t.key] or 0 }, "\t")
+  end
+  l = table.concat(l, "\n")
+  if l ~= listText then listText, rev = l, rev + 1 end
+  rednet.send(id, { t = "state", rev = rev, list = haveRev ~= rev and l or nil, auto = st.auto,
+    free = #freeUnits, reach = invOk, note = note }, PROTO)
+end
+local ALLOWED = { take = true, store = true, storeAll = true, learn = true, auto = true }
+function act.auto(on)
+  st.auto = on and true or false
+  save()
+  say("Auto-take is " .. (st.auto and "on" or "off"))
+end
+local function radio()
+  openRadio()
+  while true do
+    local e, id, m, proto = os.pullEvent()
+    if e == "rednet_message" and proto == PROTO and type(m) == "table" then
+      if m.t == "get" and ready then reply(id, nil, m.rev)
+      elseif ALLOWED[m.t] and #queue < 20 then
+        local n = tonumber(m.n)
+        queue[#queue + 1] = { m.t, m.a, n and math.max(1, math.min(64, math.floor(n))) or nil, from = id }
+        os.queueEvent("st_work")
+      end
+    elseif e == "peripheral" or e == "peripheral_detach" then openRadio() end
+  end
+end
+
 local function terminal()
   term.clear() term.setCursorPos(1, 1)
   print("Storage is running on the monitor.")
   print("Units: " .. unitTotal .. "  Items: " .. #order .. "  Free: " .. #freeUnits)
+  print("Pocket: " .. (radioOn and "ready" or "put an ender modem on this computer"))
   print("A = auto-take on/off, L = learn new, Ctrl+T = stop")
   local l = {}
   for _, t in ipairs(order) do if not t.icon then l[#l + 1] = t.full .. " [" .. t.id .. ":" .. t.damage .. "]" end end
@@ -502,8 +547,10 @@ local function worker()
       end
       while queue[1] do
         local q = table.remove(queue, 1)
-        act[q[1]](q[2])
+        msg = nil
+        act[q[1]](q[2], q[3])
         scanYou()
+        if q.from then reply(q.from, msg) end
         os.queueEvent("st_draw")
       end
       local was = invOk
@@ -528,7 +575,7 @@ end
 
 shown = {}
 for i = 1, 16 do mon.setPaletteColour(2 ^ (i - 1), PAL[i]) end
-local ok, err = pcall(parallel.waitForAny, touches, painter, worker)
+local ok, err = pcall(parallel.waitForAny, touches, painter, radio, worker)
 for i = 0, 15 do mon.setPaletteColour(2 ^ i, term.nativePaletteColour(2 ^ i)) end
 mon.setBackgroundColour(colours.black)
 mon.clear()
