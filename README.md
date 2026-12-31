@@ -1,2 +1,25 @@
 # cc-tekkit2-storage
-Icon storage screen + inventory sorter for ComputerCraft on Tekkit 2
+
+Icon storage screen and inventory sorter for ComputerCraft on Tekkit 2 (Minecraft 1.12.2).
+
+## Install (on the in-game computer)
+
+    wget run https://raw.githubusercontent.com/TheWhiteRabbit78/cc-tekkit2-storage/main/install.lua
+    storage
+
+## Update
+
+Hold Ctrl+T to stop it, then run `storage-update` and `storage`.
+
+## Needs
+
+- Advanced computer with an advanced monitor (8x6 recommended), touching it or on the wired network
+- Plethora manipulator with a bound introspection module, on the wired network
+- Industrial Foregoing black hole units on the same wired network
+
+## Files
+
+- `storage.lua`: the program
+- `icons.lua`: generated icons and palette
+- `install.lua`: installer and updater
+- `tools/`: icon converter and simulated tests. They need `private/bundle.png` (source textures), which is not in the repo.
