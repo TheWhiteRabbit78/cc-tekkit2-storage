@@ -30,8 +30,8 @@ local function meta(i) return {displayName=i.dn,maxCount=i.max or 64,count=i.cou
 offline=false
 local invh={list=function() tick() local r={} for s,i in pairs(you) do r[s]={name=i.name,damage=i.damage,count=i.count} end return r end,
  getItemMeta=function(s) tick() return you[s] and meta(you[s]) end,
- pushItems=function(u,s) tick() local i=you[s] if not i then return 0 end local t=units[u] if t.item and not same(t.item,i) then return 0 end
-  local n=i.count if t.item then t.item.count=t.item.count+n else t.item={name=i.name,damage=i.damage,dn=i.dn,max=i.max,count=n} end you[s]=nil return n end,
+ pushItems=function(u,s,lim) tick() local i=you[s] if not i then return 0 end local t=units[u] if t.item and not same(t.item,i) then return 0 end
+  local n=math.min(i.count,lim or 64) if t.item then t.item.count=t.item.count+n else t.item={name=i.name,damage=i.damage,dn=i.dn,max=i.max,count=n} end i.count=i.count-n if i.count<=0 then you[s]=nil end return n end,
  pullItems=function(u,s,lim) tick() local t=units[u].item if not t then return 0 end local left=math.min(lim,t.count,t.max or 64) local got=0
   for k=1,36 do if left>0 then local y=you[k] local m=t.max or 64 if not y then local n=math.min(left,m) you[k]={name=t.name,damage=t.damage,dn=t.dn,max=t.max,count=n} left=left-n got=got+n
    elseif same(y,t) and y.count<m then local n=math.min(left,m-y.count) y.count=y.count+n left=left-n got=got+n end end end
@@ -86,6 +86,8 @@ if __name__=='__main__':
     ok(cnt(g,0)==m0+20,'auto-take stores main inventory only, hotbar stack stays'); ok(g.you[3] is not None and g.you[13] is not None and g.you[14] is not None,'hotbar, unknown item and crate key untouched')
     c1=cnt(g,1); x,y=find(g,H,'Advanced Circuit'); tap(L,g,(x,y-5),5); ok(cnt(g,1)==c1-64,'tap takes 64'); 
     ok(any('Store 64 (held)' in t for t in text(g,H)),'taken stack is held, not sucked back'); shot(g,W,H,'private/big2.png')
+    give(L,15,'ic2:thing1',1,'Advanced Circuit',64); give(L,16,'ic2:thing1',1,'Advanced Circuit',30); g.step(3); ok(cnt(g,1)==c1+30 and sum(i.count for i in g.you.values() if i.dn=='Advanced Circuit')==64,'picked-up extras get stored, the taken 64 stay')
+    c1=cnt(g,1)+64
     x,y=find(g,H,'Store 64 (held)'); tap(L,g,(x,y)); ok(cnt(g,1)==c1,'store strip returns it')
     tap(L,g,(find(g,H,' 16 ')[0]+1,3)); x,y=find(g,H,'Advanced Circuit'); tap(L,g,(x,y-5)); ok(cnt(g,1)==c1-16,'picker 16')
     tap(L,g,(find(g,H,'Next >')[0],H)); shot(g,W,H,'private/big_p2.png')

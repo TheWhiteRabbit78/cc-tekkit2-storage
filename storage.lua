@@ -164,6 +164,7 @@ local function scanUnits()
   items, freeUnits, unitTotal = new, free, #names
 end
 
+local gone = {}                      -- when a held item was last seen on you
 local function getInv() return peripheral.call(man, "getInventory") end
 local function scanYou()
   local ok, l = pcall(function() return getInv().list() end)
@@ -171,34 +172,39 @@ local function scanYou()
   if not invOk then return false end
   inv, you = l, {}
   for _, i in pairs(l) do you[key(i)] = (you[key(i)] or 0) + i.count end
-  -- a hold ends once you no longer carry the item
-  for k, since in pairs(st.held) do
-    if you[k] then
-      if since ~= 0 then st.held[k] = 0 end
-    elseif since == 0 then st.held[k] = os.clock()
-    elseif os.clock() - since > 5 or os.clock() < since then st.held[k] = nil save() end
+  -- a hold ends once you've carried none of the item for a few seconds
+  for k in pairs(st.held) do
+    if you[k] then gone[k] = nil
+    elseif not gone[k] then gone[k] = os.clock()
+    elseif os.clock() - gone[k] > 5 then st.held[k], gone[k] = nil, nil save() end
   end
   return true
 end
 
--- move matching stacks from you into their unit
+-- move matching items from you into their unit; want() returns how many may go
 local function push(want)
   local handle, total = getInv(), 0
   for slot, i in pairs(inv) do
     local t = items[key(i)]
-    if t and want(slot, i, t) then
+    local left = t and math.min(want(slot, i, t) or 0, i.count) or 0
+    if left > 0 then
       for _, u in ipairs(t.units) do
-        local n = handle.pushItems(u.name, slot) or 0
-        total, t.stored, u.count, i.count = total + n, t.stored + n, u.count + n, i.count - n
-        if i.count <= 0 then break end
+        local n = handle.pushItems(u.name, slot, left) or 0
+        total, t.stored, u.count, left = total + n, t.stored + n, u.count + n, left - n
+        you[t.key] = (you[t.key] or 0) - n
+        if left <= 0 then break end
       end
     end
   end
   return total
 end
 
+-- st.held[key] = how many you keep: what you carried right after taking. Anything above that is stored.
 local function autoTake()
-  return push(function(slot, i, t) return slot > HOTBAR and not SKIP[i.name] and not st.held[t.key] end)
+  return push(function(slot, i, t)
+    if slot <= HOTBAR or SKIP[i.name] then return 0 end
+    return (you[t.key] or 0) - (st.held[t.key] or 0)
+  end)
 end
 
 local act = {}
@@ -206,8 +212,6 @@ function act.take(k)
   local t = items[k]
   if not t then return end
   if not invOk then return say("Can't reach your inventory") end
-  st.held[k] = 0                      -- hold first, so auto-take can't grab it back
-  save()
   local want, got, spare = math.min(st.amount, t.max > 1 and st.amount or 1), 0, false
   local handle = getInv()
   for _, u in ipairs(t.units) do
@@ -218,7 +222,10 @@ function act.take(k)
       got, u.count, t.stored = got + n, u.count - n, t.stored - n
     end
   end
-  if got > 0 then say("Took " .. got .. "x " .. t.full)
+  if got > 0 then
+    st.held[k] = (you[k] or 0) + got -- so auto-take can't grab it back
+    save()
+    say("Took " .. got .. "x " .. t.full)
   elseif spare then say("Your inventory is full")
   else say("Only 1 left. It stays so the unit remembers its item") end
 end
@@ -226,13 +233,13 @@ function act.store(k)
   local t = items[k]
   if not t then return end
   scanYou()
-  local n = push(function(_, _, x) return x.key == k end)
+  local n = push(function(_, i, x) return x.key == k and i.count or 0 end)
   if n > 0 then st.held[k] = nil save() end
   say(n > 0 and ("Stored " .. n .. "x " .. t.full) or "Nothing was stored")
 end
 function act.storeAll()
   scanYou()
-  local n = push(function(slot, i) return slot > HOTBAR and not SKIP[i.name] end)
+  local n = push(function(slot, i) return slot > HOTBAR and not SKIP[i.name] and i.count or 0 end)
   st.held = {}
   save()
   say("Stored " .. commas(n) .. " items (hotbar left alone)")
