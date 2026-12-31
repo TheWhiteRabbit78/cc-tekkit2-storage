@@ -1,8 +1,10 @@
 import numpy as np,random,itertools
 from PIL import Image
 from keys import *
-assert len(KEYS)==111,len(KEYS)
+assert len(KEYS)==111 and len(KEYS2)==201,(len(KEYS),len(KEYS2))
 B=Image.open('private/bundle.png').convert('RGBA'); assert B.size==(1024,704)
+B2=Image.open('private/bundle2.png').convert('RGBA'); assert B2.size==(1024,832)
+ALL=[(k,B,i) for i,k in enumerate(KEYS)]+[(k,B2,i) for i,k in enumerate(KEYS2) if '|-' not in k]
 BG=(32,32,36); UI=[BG,(240,240,240),(127,204,25),(28,84,205)]
 def Y(p):
     p=np.asarray(p,float); r,g,b=p[...,0],p[...,1],p[...,2]; y=.3*r+.59*g+.11*b
@@ -10,13 +12,14 @@ def Y(p):
 def fit(im):
     b=im.getbbox(); im=im.crop(b); s=max(im.size); r=Image.new('RGBA',(s,s)); r.paste(im,((s-im.size[0])//2,(s-im.size[1])//2)); return r
 P={}
-for i,k in enumerate(KEYS):
-    t=fit(B.crop((i%16*64,i//16*64,i%16*64+64,i//16*64+64))).resize((32,32),Image.BOX)
+for k,S,i in ALL:
+    t=fit(S.crop((i%16*64,i//16*64,i%16*64+64,i//16*64+64))).resize((32,32),Image.BOX)
     a=np.array(t); mx=a[...,:3].max(-1); sat=mx-a[...,:3].min(-1); solid=a[...,3]>140
-    if 2<=i<=6: a[(mx<95)&(sat<30)]=BG+(255,)
+    if 'Stock Keeper' in k: a[solid&(a[...,2]>a[...,0].astype(int)+25)&(mx>85)]=UI[3]+(255,)
+    if k.startswith('ic2|') and k.endswith(' Upgrade') and 'Base' not in k: a[(mx<95)&(sat<30)]=BG+(255,)
     elif (a[...,3]<100).mean()>.12: a[solid&(mx<72)]=(64,66,58,255)
     t=Image.fromarray(a); r=Image.new('RGBA',(32,33),BG+(255,)); r.alpha_composite(t); P[k]=np.array(r)[...,:3]
-own=np.concatenate([Y(P[k]).reshape(-1,3) for k in KEYS if k.split('|')[1] in OWNED]+[Y(P[k]).reshape(-1,3) for k in KEYS if 'Solar Panel' in k or 'Morning' in k])
+own=np.concatenate([Y(P[k]).reshape(-1,3) for k in P if k.split('|')[1] in OWNED]+[Y(P[k]).reshape(-1,3) for k in P if 'Solar Panel' in k or 'Morning' in k or ('projectred' in k and k.split('|')[1] in OWNED)])
 U=Y(np.array(UI)); own=own[((own-U[0])**2).sum(-1)>200]
 rng=np.random.default_rng(4); best=None
 for t in range(8):
@@ -33,7 +36,7 @@ pal=UI+[tuple(int(v) for v in np.clip(np.round(x),0,255)) for x in np.stack([r,g
 YP=Y(np.array(pal)); combos=np.array(list(itertools.combinations(range(16),2)))
 AL=[chr(c) for c in range(33,127) if chr(c) not in '"\\]']; assert len(AL)==91
 rows=[]
-for k in KEYS:
+for k in P:
     s=''; q=Y(P[k])
     for cy in range(11):
         for cx in range(16):

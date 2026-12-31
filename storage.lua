@@ -11,6 +11,13 @@ local MODS = { ic2="IC2", logisticspipes="Logistics", minecraft="Vanilla", proje
   projectred="ProjectRed", gravisuit="GraviSuit", thermalexpansion="Thermal", thermalfoundation="Thermal",
   buildcraft="BuildCraft", industrialforegoing="Industrial", railcraft="Railcraft" }
 
+-- items whose name doesn't come through from the game: id:damage -> name
+local NAMES = {}
+for i, n in ipairs({ "Item Responder", "Dynamic Item Responder", "Item Overflow Responder", "Item Terminator",
+  "Item Extractor", "Item Broadcaster", "Item Stock Keeper", "Item Crafting", "Item Crafting Extension" }) do
+  NAMES["routing_chip:" .. (i - 1)] = n .. " Chip"
+end
+
 -- ---------- setup ----------
 local mon, monName, best = nil, nil, 0
 for _, n in ipairs(peripheral.getNames()) do
@@ -78,10 +85,10 @@ local function label(name)
   end
   local mk = name:match("^Logistics Chassis ([Mm][Kk]%d)$")
   if mk then return mk, "Logistics Chassis" end
-  for _, tail in ipairs({ "Logistics Pipe", "Module", "Upgrade" }) do
+  for _, tail in ipairs({ "Logistics Pipe", "Module", "Upgrade", "Chip" }) do
     local head, more = name:match("^(.+) " .. tail .. "(.*)$")
     if head and #more <= 4 then
-      if #head <= 16 then return head, tail .. more end
+      if #head <= 17 then return head, tail .. more end
       local a, b = head:match("^(%S+) (.+)$")
       if a then return a, b .. " " .. tail .. more end
     end
@@ -133,7 +140,9 @@ local function scanUnits()
     local m = peripheral.call(q.unit, "getItemMeta", q.slot)
     if not m then return end
     local name = m.displayName or q.i.name
-    if name:find("^item%.") or name:find("^tile%.") then
+    local fixed = NAMES[q.i.name:match("([^:]+)$") .. ":" .. (q.i.damage or 0)]
+    if fixed then name = fixed
+    elseif name:find("^item%.") or name:find("^tile%.") then
       name = q.i.name:match("([^:%.]+)$") .. " " .. (q.i.damage or 0)
     end
     name = name:gsub("\194?\167.", "")

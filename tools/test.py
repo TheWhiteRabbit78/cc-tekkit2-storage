@@ -55,8 +55,9 @@ def world(W,H,items=None):
     for i,k in enumerate(ks):
         m,n=k.split('|'); c=int(SH.get(n,900+i*37)); mx=1 if m=='projecte' else 64
         L.execute(f"units['industrialforegoing:black_hole_unit_{i}']={{item={{name='{m}:thing{i}',damage={i%5},dn=[[{n}]],count={c},max={mx}}}}}")
-    extra=[('minecraft:iron_ingot','Iron Ingot',500),('minecraft:diamond','Diamond',120),('projectred-transportation:routing_chip','item.projectred.routing.name',77),('thermalfoundation:material','Enderium Ingot',12),('buildcraftcore:gear','Gold Gear',30),('railcraft:rail','High Speed Rail',64),('gravisuit:vajra','Vajra',9),('minecraft:dirt','A Really Long Item Name That Wraps',5)]
+    extra=[('minecraft:iron_ingot','Iron Ingot',500),('minecraft:diamond','Diamond',120),('thermalfoundation:material','Enderium Ingot',12),('buildcraftcore:gear','Gold Gear',30),('railcraft:rail','High Speed Rail',64),('gravisuit:vajra','Vajra',9),('minecraft:dirt','A Really Long Item Name That Wraps',5)]
     for j,(a,n,c) in enumerate(extra): L.execute(f"units['industrialforegoing:black_hole_unit_{40+j}']={{item={{name='{a}',damage=0,dn='{n}',count={c}}}}}")
+    for j,m in enumerate((0,4,5,6)): L.execute(f"units['industrialforegoing:black_hole_unit_{50+j}']={{item={{name='projectred-transportation:routing_chip',damage={m},dn='item.projectred.transportation.routingChip|{m}.name',count=1984}}}}")
     for j in range(7): L.execute(f"units['industrialforegoing:black_hole_unit_{60+j}']={{}}")
     return L,g
 def shot(g,W,H,out):
@@ -93,6 +94,7 @@ if __name__=='__main__':
     x,y=find(g,H,'Store all'); tap(L,g,(x,y)); ok(cnt(g,0)==c+5 and g.you[3] is not None,'store all works, hotbar left')
     x,y=find(g,H,'Learn new'); tap(L,g,(x,y),3); ok(any('Cobblestone' in t for t in text(g,H)),'learn new adds cobblestone'); ok(g.you[14] is not None,'learn skips crate keys')
     x,y=find(g,H,' Logistics '); tap(L,g,(x+1,y)); ok(not any('Magnet' in t for t in text(g,H)) and any('Crafting' in t for t in text(g,H)),'mod filter'); shot(g,W,H,'private/filter.png')
+    tap(L,g,(find(g,H,' ProjectRed ')[0]+1,2)); shot(g,W,H,'private/pr.png'); T=text(g,H); ok(all(any(q in t for t in T) for q in ('Item Responder','Item Extractor','Item Broadcaster','Item Stock Keeper')) and not any('?' in t for t in T),'routing chips named with icons')
     g.offline=True; g.step(3); ok(any("Can't reach your inventory" in t for t in text(g,H)),'offline message'); g.offline=False
     n=g.ntimers(); b=g.blits; g.step(120); ok(g.ntimers()<=n+3,f'no timer leak ({n}->{g.ntimers()})'); ok(g.blits-b<10,f'idle screen updates {g.blits-b} in 2 min')
     st=g.files['.storage_state']; ok('["auto"]=false' in st,'state saved')
