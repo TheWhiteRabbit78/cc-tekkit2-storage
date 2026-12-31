@@ -97,7 +97,7 @@ if __name__=='__main__':
     x,y=find(g,H,'Learn new'); tap(L,g,(x,y),3); ok(any('Cobblestone' in t for t in text(g,H)),'learn new adds cobblestone'); ok(g.you[14] is not None,'learn skips crate keys')
     x,y=find(g,H,' Logistics '); tap(L,g,(x+1,y)); ok(not any('Magnet' in t for t in text(g,H)) and any('Crafting' in t for t in text(g,H)),'mod filter'); shot(g,W,H,'private/filter.png')
     tap(L,g,(find(g,H,' ProjectRed ')[0]+1,2)); shot(g,W,H,'private/pr.png'); T=text(g,H); ok(all(any(q in t for t in T) for q in ('Item Responder','Item Extractor','Item Broadcaster','Item Stock Keeper')) and not any('?' in t for t in T),'routing chips named with icons')
-    g.offline=True; g.step(3); ok(any("Can't reach your inventory" in t for t in text(g,H)),'offline message'); g.offline=False
+    g.offline=True; g.step(3); ok(any("Can't reach your inventory" in t for t in text(g,H)),'offline message'); g.offline=False; g.step(6)
     n=g.ntimers(); b=g.blits; g.step(120); ok(g.ntimers()<=n+3,f'no timer leak ({n}->{g.ntimers()})'); ok(g.blits-b<10,f'idle screen updates {g.blits-b} in 2 min')
     st=g.files['.storage_state']; ok('["auto"]=false' in st,'state saved')
     for s in range(1,37): give(L,s,'x:y',s,'Junk',64)

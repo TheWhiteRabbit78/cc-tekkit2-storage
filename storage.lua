@@ -3,6 +3,8 @@
 local HOTBAR = 9                                  -- slots 1-9 are never auto-taken
 local SKIP = { ["minecraft:tripwire_hook"] = true } -- crate keys are never auto-taken
 local STATE = ".storage_state"
+-- server load: units are only fully checked this often (seconds); our own moves show up at once
+local SCAN, SCAN_OFFLINE, BATCH = 30, 120, 16
 local DIR = fs.getDir(shell.getRunningProgram())
 local DATA = dofile("/" .. fs.combine(DIR, "icons.lua"))
 local PAL, GRAY, ICONS = DATA.pal, DATA.gray, DATA.icons
@@ -101,9 +103,9 @@ local function together(list, fn)
   local i = 1
   while i <= #list do
     local jobs = {}
-    for j = i, math.min(i + 31, #list) do jobs[#jobs + 1] = function() pcall(fn, list[j]) end end
+    for j = i, math.min(i + BATCH - 1, #list) do jobs[#jobs + 1] = function() pcall(fn, list[j]) end end
     parallel.waitForAll(unpack(jobs))
-    i = i + 32
+    i = i + BATCH
   end
 end
 
@@ -495,7 +497,7 @@ local function worker()
     local ok, err = pcall(function()
       if os.clock() >= nextScan then
         scanUnits()
-        nextScan = os.clock() + 3
+        nextScan = os.clock() + (invOk and SCAN or SCAN_OFFLINE)
         if seen ~= #order .. ":" .. #freeUnits then seen = #order .. ":" .. #freeUnits terminal() end
       end
       while queue[1] do
@@ -504,7 +506,9 @@ local function worker()
         scanYou()
         os.queueEvent("st_draw")
       end
+      local was = invOk
       if scanYou() and st.auto and autoTake() > 0 then scanYou() end
+      if invOk and not was then nextScan = math.min(nextScan, os.clock() + SCAN) end
       ready = true
       os.queueEvent("st_draw")
     end)
@@ -512,9 +516,9 @@ local function worker()
       if tostring(err):find("Terminated") then error(err, 0) end
       if err ~= lastErr then lastErr = err print(err) end
       say("Error, see the computer screen")
-      nextScan = 0
+      nextScan = math.max(nextScan, os.clock() + 5)
     end
-    local t = os.startTimer(0.5)
+    local t = os.startTimer(invOk and 1 or 5) -- a tap doesn't wait for this
     while not queue[1] do
       local e, id = os.pullEvent()
       if e == "timer" and id == t then break end
