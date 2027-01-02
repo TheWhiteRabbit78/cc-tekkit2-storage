@@ -86,7 +86,7 @@ for z in range(1200):
 t=text(m); print(t); ok('250 is missing' in t and m.U['industrialforegoing:black_hole_unit_1'].item.count>b+15,'a broken condenser does not stop the others')
 # ---------- monitor ----------
 MON=r'''MW,MH=158,76 mon={} G={} rowsSent=0 local cx,cy,sc=1,1,1
-colours.cyan=10 mon.setTextScale=function(x) sc=x G={} end mon.getSize=function() return math.floor(MW*.5/sc),math.floor(MH*.5/sc) end mon.setCursorPos=function(x,y) cx,cy=x,y end
+colours.cyan=10 mon.setTextScale=function(x) sc=x G={} scales=(scales or 0)+1 events[#events+1]={'monitor_resize','left'} end mon.getSize=function() return math.floor(MW*.5/sc),math.floor(MH*.5/sc) end mon.setCursorPos=function(x,y) cx,cy=x,y end
 mon.setPaletteColour=function(c,v) assert(c and v) end mon.blit=function(t,f,b) assert(#t==#f and #t==#b and #t==(mon.getSize()),'blit') rowsSent=rowsSent+1 G[cy]={t,f,b} end
 peripheral.getType=function(n) if n=='left' then return 'monitor' end if n=='monitor_7' then return 'monitor' end end
 peripheral.wrap=function(n) assert(n=='left','took the storage monitor') return mon end
@@ -128,7 +128,11 @@ for size in ((158,76),(114,48),(328,162)):
     tap(M,m,'251',60); t=mt(m); ok('4 furnace condensers' in t and '_251' in m.files['.factory'],tag+' adds a condenser by tap'); png(m,f'/tmp/c{n}.png')
     tap(M,m,'249',5); ok('3 furnace condensers' in mt(m) and '_249' not in m.files['.factory'],tag+' removes one by tap')
     if size[0]==158:
-        M.execute("events[#events+1]={'monitor_resize','left'}"); spin(m,3); ok('Overview' in mt(m),'survives a resize')
+        c=m.scales; spin(m,30); ok(m.scales==c,'does not search for the monitor again and again'); good=0
+        for z in range(60):
+            a,w=(('Farms ','farms make'),('Condensers','Tap one'),('Overview','Limited by'))[z%3]; spin(m,.35); tap(M,m,a,.1); good+=w in mt(m)
+        ok(good==60,f'every single tap works ({good} of 60)')
+        M.execute("MW,MH=114,57 events[#events+1]={'monitor_resize','left'}"); spin(m,4); ok((m.mon.getSize())[0]==114 and len(rows(m)[0][1])==114 and 'Overview' in mt(m),'survives a smaller monitor')
 M,m=multi(mk,90,300,'{speed=20,goal=50000}',' '.join(map(str,mk))); c=m.calls; spin(m,20); t=text(m); print(t); print('calls per second, 14 condensers:',(m.calls-c)/20); ok(num(t,'Rods')>=2450 and 'the farms' in t,'14 condensers share 30 farms evenly')
 L3,q=new(); [q.farm(n,42) for n in (1,2,3)]; q.maker(9); q.unitn(4,'projecte:rm_furnace',998); q.unitn(5); L3.execute("answers={'9'}"); q.start(S); go(L3,q,200)
 n=q.U['industrialforegoing:black_hole_unit_4'].item.count; ok(1000<=n<=1003 and q.U['industrialforegoing:black_hole_unit_5'].item is None and 'Goal reached' in text(q),f'uses the existing unit and stops at the goal ({n})')

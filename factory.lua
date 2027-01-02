@@ -585,7 +585,11 @@ local function keyboard()
   while true do
     local e, a, x, y = os.pullEvent()
     if e == "char" and a:lower() == "f" then page = page == "main" and "farms" or "main" show()
-    elseif (e == "monitor_resize" or e == "peripheral_detach") and a == monName then mon = nil
+    elseif e == "monitor_resize" and a == monName and mon then
+      -- setting the text size sends this too, so only search again when the size is really different
+      local ok, w, h = pcall(mon.getSize)
+      if ok and w == W and h == H then drawn = {} show() else mon = nil end
+    elseif e == "peripheral_detach" and a == monName then mon = nil
     elseif e == "peripheral" and peripheral.getType(a) == "monitor" then mon = nil
     elseif e == "monitor_touch" and a == monName and mon then
       for _, b in ipairs(buttons) do
