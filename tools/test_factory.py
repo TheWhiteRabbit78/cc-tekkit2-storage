@@ -41,7 +41,7 @@ for n in range(218,236): g.farm(n,42)
 g.maker(239); g.unitn(1,'ic2:x',5); g.unitn(2)
 for a in ('5','218','239'): L.execute(f"answers[#answers+1]='{a}'")
 g.start(S); go(L,g,60)
-T='\n'.join(g.logs.values()); ok('no condenser with that number' in T and 'That one makes blaze rods' in T,'setup refuses wrong numbers'); ok('239: nothing yet' in T,'setup lists the empty condenser')
+T='\n'.join(g.logs.values()); ok('no condenser with number 5' in T and '218 makes blaze rods' in T,'setup refuses wrong numbers'); ok('239: nothing yet' in T,'setup lists the empty condenser')
 ok('Farms          18 make' in text(g),'finds 18 farms')
 ok(g.U['industrialforegoing:black_hole_unit_2'].item.name=='projecte:rm_furnace' and g.U['industrialforegoing:black_hole_unit_1'].item.count==5,'furnaces go to a free unit, other unit untouched')
 c=g.calls; go(L,g,100); print('calls per second',(g.calls-c)/100); ok((g.calls-c)/100<14,'light on the server'); go(L,g,600); import re; t=text(g); print(t); pm=float(re.search(r'Per minute +([\d.]+)',t).group(1)); rs=int(re.search(r'Rods +([\d,]+)',t).group(1).replace(',','')); ok(abs(pm-rs*60/6510)<.35,'rates agree'); ok('k per second' in t,'EMC shown')
@@ -62,6 +62,28 @@ for z in range(400*20):
     k.step(.05); k.bite()
     if z%20==0: k.world()
 t=text(k); print(t); rs=int(re.search(r'Rods +([\d,]+)',t).group(1).replace(',','')); ok(1100<=rs<=1290,f'speed 20 reaches the condenser limit ({rs}/s)'); ok('the furnace condenser' in t,'says what limits it')
+# several condensers, each eating one stack per tick
+BITE=r'''function bite() for n,t in pairs(C) do if t.emc and not t.dead then for s=1,42 do if t[s] then t.emc=t.emc+t[s].count t[s]=nil break end end while t.emc>=COST do t.emc=t.emc-COST for s=43,84 do if not t[s] then t[s]={name=t.makes or 'projecte:rm_furnace',damage=0,count=1} break elseif t[s].count<64 then t[s].count=t[s].count+1 break end end end end end end
+function world() for _,t in pairs(C) do if t.farm then local left=RATE for s=43,84 do t[s]=t[s] or {name='minecraft:blaze_rod',damage=0,count=0} local a=math.min(left,64-t[s].count) t[s].count=t[s].count+a left=left-a if t[s].count==0 then t[s]=nil end end end end end'''
+def multi(makers,rate,sec,cfgs,ans='',pre=''):
+    M,m=new(); [m.farm(n,42) for n in range(218,248)]; [m.maker(x) for x in makers]; m.unitn(1)
+    M.execute(f"RATE={rate} files['.factory']='{cfgs}' answers={{'{ans}'}}"); M.execute(BITE); M.execute(pre); m.start(S)
+    for z in range(sec*20):
+        m.step(.05); m.bite()
+        if z%20==0: m.world()
+    return M,m
+num=lambda t,w: float(re.search(w+r' +([\d.,]+)',t).group(1).replace(',',''))
+for k,rate,lo,hi,why in ((2,90,2250,2570,'furnace condensers'),(3,90,2450,2960,'the farms'),(3,200,3300,3850,'furnace condensers'),(6,400,4000,7700,'')):
+    mk=list(range(248,248+k)); M,m=multi(mk,rate,400,'{speed=20,goal=50000,maker="projecte:condenser_mk2_248"}' if 0 else '{speed=20,goal=50000}',' '.join(map(str,mk))); t=text(m); print(t); x=num(t,'Rods')
+    ok(lo<=x<=hi and why in t,f'{k} condensers, farms at {rate}/s: {x:.0f} rods/s, limited by {why or "see above"}')
+    each=[sum(1 for _ in [0])]; ok(abs(num(t,'Per minute')-x*60/6510)<1,'furnaces match the rods')
+M,m=multi([248],200,60,'{speed=20,goal=5000,maker="projecte:condenser_mk2_248",product={name="projecte:rm_furnace",damage=0}}'); ok('248: 1.' in text(m),'old settings keep working without setup')
+M,m=multi([248,249,250],200,120,'{speed=20,goal=5000}','248 249 250',"C['projecte:condenser_mk2_249'].makes='minecraft:dirt'"); t=text(m); print(t); ok('Condenser 249 makes dirt' in t and m.U['industrialforegoing:black_hole_unit_1'].item.name=='projecte:rm_furnace','wrong target is reported, the others go on')
+M.execute("C['projecte:condenser_mk2_250']=nil C['projecte:condenser_mk2_249'].makes=nil for s=43,84 do C['projecte:condenser_mk2_249'][s]=nil end"); b=m.U['industrialforegoing:black_hole_unit_1'].item.count
+for z in range(1200):
+    m.step(.05); m.bite()
+    if z%20==0: m.world()
+t=text(m); print(t); ok('250 is missing' in t and m.U['industrialforegoing:black_hole_unit_1'].item.count>b+15,'a broken condenser does not stop the others')
 L3,q=new(); [q.farm(n,42) for n in (1,2,3)]; q.maker(9); q.unitn(4,'projecte:rm_furnace',998); q.unitn(5); L3.execute("answers={'9'}"); q.start(S); go(L3,q,200)
 n=q.U['industrialforegoing:black_hole_unit_4'].item.count; ok(1000<=n<=1003 and q.U['industrialforegoing:black_hole_unit_5'].item is None and 'Goal reached' in text(q),f'uses the existing unit and stops at the goal ({n})')
 m=text(q); print(m); go(L3,q,60); ok('Goal reached' in text(q) and q.U['industrialforegoing:black_hole_unit_4'].item.count==n,'rests'); L3.execute("events[#events+1]={'terminate'}"); 

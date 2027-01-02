@@ -30,6 +30,7 @@ A second computer on the same wired network:
     factory
 
 It turns spare blaze rods from MK2 condenser farms into RM furnaces and stores them in a black hole unit.
+`factory setup` takes one or several furnace condensers, like `248 249 250`. `factory speed 20` is the most one MK2 can take, and it counts per condenser.
 
 ## Files
 

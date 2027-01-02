@@ -1,6 +1,6 @@
 -- factory step 1: spare blaze rods from the EMC farms -> RM furnaces -> black hole unit
---   factory            run          factory setup       choose the furnace condenser again
---   factory goal 5000  stop making furnaces at this many      factory speed 5   stacks moved per second
+--   factory            run          factory setup       choose the furnace condensers again
+--   factory goal 5000  stop making furnaces at this many      factory speed 5   stacks per second into each condenser (max 20)
 local FILE = ".factory"
 local ROD = "minecraft:blaze_rod"
 local RESERVE = 10 * 64     -- rods always left in every farm
@@ -14,6 +14,8 @@ if fs.exists(FILE) then
   f.close()
   if ok and type(t) == "table" then for k, v in pairs(t) do cfg[k] = v end end
 end
+if cfg.maker then cfg.makers, cfg.maker = cfg.makers or { cfg.maker }, nil end   -- older versions knew only one
+cfg.makers = cfg.makers or {}
 local function save()
   local f = fs.open(FILE, "w")
   f.write(textutils.serialize(cfg))
@@ -35,10 +37,12 @@ local function find(what)
   table.sort(l, function(a, b) return (tonumber(a:match("%d+$")) or 0) < (tonumber(b:match("%d+$")) or 0) end)
   return l
 end
-local function together(list, fn)
-  for i = 1, #list, 8 do
+local function num(n) return n:match("%d+$") or n end
+local function together(list, fn, size)
+  size = size or 8
+  for i = 1, #list, size do
     local jobs = {}
-    for j = i, math.min(i + 7, #list) do jobs[#jobs + 1] = function() pcall(fn, list[j]) end end
+    for j = i, math.min(i + size - 1, #list) do jobs[#jobs + 1] = function() pcall(fn, list[j]) end end
     parallel.waitForAll(unpack(jobs))
   end
 end
@@ -51,8 +55,10 @@ local function commas(n)
   return (tostring(math.floor(n)):reverse():gsub("(%d%d%d)(%d)", "%1,%2"):reverse())
 end
 
--- ---------- choose the furnace condenser once ----------
-if args[1] == "setup" or not cfg.maker or not peripheral.isPresent(cfg.maker) then
+-- ---------- choose the furnace condensers once ----------
+local there = false
+for _, n in ipairs(cfg.makers) do there = there or peripheral.isPresent(n) end
+if args[1] == "setup" or not there then
   local cs, info = find("condenser_mk2_%d+$"), {}
   if #cs == 0 then error("No MK2 condensers on the network. Is the modem red?", 0) end
   together(cs, function(n)
@@ -63,22 +69,30 @@ if args[1] == "setup" or not cfg.maker or not peripheral.isPresent(cfg.maker) th
   term.clear() term.setCursorPos(1, 1)
   print("Condensers that don't make blaze rods:")
   for _, n in ipairs(cs) do
-    if info[n] and not info[n]:find("blaze_rod") then other = other + 1 print("  " .. n:match("%d+$") .. ": " .. info[n]) end
+    if info[n] and not info[n]:find("blaze_rod") then other = other + 1 print("  " .. num(n) .. ": " .. info[n]) end
   end
   print((#cs - other) .. " others make blaze rods.")
+  print("You can give several, like: 248 249 250")
   while true do
-    write("Number of the RM furnace condenser: ")
-    local a, hit = read():match("%d+"), nil
-    for _, n in ipairs(cs) do if a and n:match("%d+$") == a then hit = n end end
-    if not hit then print("There is no condenser with that number.")
-    elseif (info[hit] or ""):find("blaze_rod") then print("That one makes blaze rods.")
-    else cfg.maker = hit save() break end
+    write("RM furnace condensers: ")
+    local picked, got, bad = {}, {}, nil
+    for a in read():gmatch("%d+") do
+      local hit
+      for _, n in ipairs(cs) do if num(n) == a then hit = n end end
+      if not hit then bad = bad or "There is no condenser with number " .. a .. "."
+      elseif (info[hit] or ""):find("blaze_rod") then bad = bad or a .. " makes blaze rods."
+      elseif not got[hit] then got[hit] = true picked[#picked + 1] = hit end
+    end
+    if bad then print(bad) elseif #picked > 0 then cfg.makers, cfg.product = picked, nil save() break end
   end
 end
 
 -- ---------- work ----------
 local farms, turn, moved, state = {}, 0, 0, "Starting..."
-local lastMove = os.clock() - 1
+local makers = cfg.makers
+local isMaker, took = {}, {}   -- took: rods each furnace condenser got
+for _, n in ipairs(makers) do isMaker[n], took[n] = true, 0 end
+local lastMove, crowded, found, active = os.clock() - 1, false, 1, #makers   -- found: share of wanted stacks the farms had
 local made = 0              -- furnaces stored since start
 local seen = {}             -- per farm: rods it had, how many we left, when, and what it makes per second
 local FULL = 42 * 64
@@ -89,7 +103,7 @@ local lookAgain, recount, looked = 0, 0, -99
 local function findFarms()
   farms = {}
   together(find("condenser_mk2_%d+$"), function(n)
-    if n == cfg.maker then return end
+    if isMaker[n] then return end
     local i = output(n)
     if i and i.name == ROD then farms[#farms + 1] = n end
   end)
@@ -111,39 +125,70 @@ end
 
 local function step()
   if os.clock() >= lookAgain then findFarms() end
-  -- finished furnaces -> unit
-  local item, count, l = output(cfg.maker)
-  if item and item.name == ROD then error("Condenser " .. cfg.maker:match("%d+$") .. " makes blaze rods. Run: factory setup", 0) end
-  if item and not same(item) then
-    product = { name = item.name, damage = item.damage or 0 }
-    cfg.product, unit, looked = product, nil, -99
-    save()
+  -- look into all furnace condensers
+  local inside, good, problem, count = {}, {}, nil, 0
+  together(makers, function(n)
+    local item, c, l = output(n)
+    inside[n] = { item = item, count = c, list = l }
+  end)
+  for _, n in ipairs(makers) do
+    local i = inside[n]
+    if not i then problem = problem or "Condenser " .. num(n) .. " is missing, check its modem"
+    elseif i.item and i.item.name == ROD then problem = problem or "Condenser " .. num(n) .. " makes blaze rods, set it to furnaces"
+    else
+      if i.item and not same(i.item) and (not product or #makers == 1) then
+        product = { name = i.item.name, damage = i.item.damage or 0 }
+        cfg.product, unit, looked = product, nil, -99
+        save()
+      end
+      if i.item and not same(i.item) then
+        problem = problem or "Condenser " .. num(n) .. " makes " .. i.item.name:match("([^:]+)$")
+      else
+        good[#good + 1], count = n, count + i.count
+      end
+    end
   end
+  if #good == 0 then state = problem return end
+  active = #good
+  -- finished furnaces -> unit
   if product and not unit then findUnit() end
   if unit and os.clock() >= recount then
     local _, i = next(call(unit, "list"))
     if i and not same(i) then unit, looked = nil, -99 else stock, recount = i and i.count or 0, os.clock() + 30 end
   end
-  if item and unit then
-    local tries = 0
-    for s, i in pairs(l) do
-      if s >= OUT and tries < 4 then
-        tries = tries + 1
-        local n = call(cfg.maker, "pushItems", unit, s) or 0
-        stock, count, made = stock + n, count - n, made + n
-        if n == 0 then unit = nil break end
+  if count > 0 and unit then
+    local out, to = {}, unit
+    for _, n in ipairs(good) do
+      local tries = 0
+      for s in pairs(inside[n].list) do
+        if s >= OUT and tries < 4 then tries = tries + 1 out[#out + 1] = { n, s } end
       end
     end
+    together(out, function(q)
+      local n = call(q[1], "pushItems", to, q[2]) or 0
+      stock, count, made = stock + n, count - n, made + n
+      if n == 0 then unit = nil end
+    end)
   end
-  if item and not unit then state = "No free black hole unit for the furnaces" return end
+  if count > 0 and not unit then state = "No free black hole unit for the furnaces" return end
   if stock + count >= cfg.goal then state = "Goal reached, resting" return end
-  -- spare rods -> furnace condenser, a few farms at a time, several stacks per tick
-  local used = 0
-  for slot in pairs(l) do if slot < OUT then used = used + 1 end end
+  -- spare rods -> furnace condensers, a few farms at a time, several stacks per tick
   local now = os.clock()
-  local due = math.floor(math.min(cfg.speed * math.min(now - lastMove, 3), 42 - used) + 0.5)
+  local room, most, free = {}, 0, 0
+  for _, n in ipairs(good) do
+    local used = 0
+    for slot in pairs(inside[n].list) do if slot < OUT then used = used + 1 end end
+    room[n] = math.floor(math.min(cfg.speed * math.min(now - lastMove, 3), 42 - used) + 0.5)
+    most, free = math.max(most, room[n]), free + 42 - used
+  end
+  crowded = free < #good * 21
   lastMove = now
-  if due <= 0 then state = "Furnace condenser is busy" return end
+  local goals = {}          -- one entry per stack, condensers take turns so they all get the same
+  for i = 1, most do
+    for _, n in ipairs(good) do if room[n] >= i then goals[#goals + 1] = n end end
+  end
+  local due = #goals
+  if due == 0 then state = problem or "Furnace condensers are busy" return end
   if #farms == 0 then state = "No blaze rod farms found" lookAgain = math.min(lookAgain, now + 30) return end
   local pick, lists = {}, {}
   for _ = 1, math.min(#farms, math.ceil(due / 8)) do
@@ -170,15 +215,16 @@ local function step()
       for _, q in ipairs(slots) do
         if share <= 0 or plan - q[2] < RESERVE then break end
         share, plan = share - 1, plan - q[2]
-        jobs[#jobs + 1] = { n, q[1], f }
+        jobs[#jobs + 1] = { n, q[1], f, goals[#jobs + 1] }
       end
     end
   end
+  found = found * 0.9 + #jobs / due * 0.1
   together(jobs, function(q)
-    local n = call(q[1], "pushItems", cfg.maker, q[2]) or 0
-    moved, q[3].left = moved + n, q[3].left - n
-  end)
-  state = "Making furnaces"
+    local n = call(q[1], "pushItems", q[4], q[2]) or 0
+    moved, q[3].left, took[q[4]] = moved + n, q[3].left - n, took[q[4]] + n
+  end, math.min(8 * #good, 32))
+  state = problem or "Making furnaces"
 end
 
 local ROD_EMC = 1536
@@ -239,7 +285,9 @@ local function showFarms()
 end
 local function show()
   local now = os.clock()
-  log[#log + 1] = { now, moved, made }
+  local t = {}
+  for n, c in pairs(took) do t[n] = c end
+  log[#log + 1] = { now, moved, made, t }
   while now - log[1][1] > WINDOW do table.remove(log, 1) end
   local span = now - log[1][1]
   local rods = span > 0 and (moved - log[1][2]) / span or 0
@@ -270,12 +318,19 @@ local function show()
   line(11, "Rods", commas(rods) .. " per second")
   line(12, "EMC", short(rods * ROD_EMC) .. " per second")
   line(13, "Farms", #farms .. " make " .. commas(makes) .. "/s" .. (lows > 0 and ", " .. lows .. " running low" or ""), lows > 0 and colours.orange)
-  line(14, "Made", commas(made) .. " in " .. time(now - began) .. " since start")
-  line(15, "Stored in", unit and "unit " .. (unit:match("%d+$") or unit) or "-")
-  line(16, "Limited by", lows > 0 and rods < cfg.speed * 64 * 0.85 and "the farms" or cfg.speed < 20 and "factory speed " .. cfg.speed .. " (max 20)" or "the furnace condenser")
-  term.setCursorPos(1, 17)
+  local each = {}
+  for _, n in ipairs(makers) do each[#each + 1] = num(n) .. ": " .. short(span > 0 and (took[n] - log[1][4][n]) / span or 0) end
+  line(14, "Condensers", #makers > 3 and #makers .. " take " .. commas(rods / #makers) .. "/s each" or table.concat(each, "  "))
+  line(15, "Made", commas(made) .. " in " .. time(now - began) .. " since start")
+  line(16, "Stored in", unit and "unit " .. num(unit) or "-")
+  local behind = rods < cfg.speed * 64 * active * 0.85
+  line(17, "Limited by", stock >= cfg.goal and "the goal" or found < 0.9 and "the farms"
+    or cfg.speed < 20 and "factory speed " .. cfg.speed .. " (max 20)"
+    or behind and not crowded and "this computer" or "the furnace condensers")
+  term.setCursorPos(1, 18)
   term.setTextColour(state == "Making furnaces" and colours.lime or colours.orange)
-  print(state)
+  term.write(state:sub(1, 51))
+  term.setCursorPos(1, 19)
   term.setTextColour(colours.grey)
   term.write("F = farm details   Hold Ctrl+T to stop")
   term.setTextColour(colours.white)
