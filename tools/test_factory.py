@@ -25,7 +25,7 @@ call=function(n,m,a,b) tick() local c,u=C[n],U[n]
 def new():
     L=l.LuaRuntime(encoding='latin1'); L.eval('function(s) return loadstring(s)(51,19) end')(MOCK); L.execute(W); L.execute(SCR); return L,L.globals()
 SCR=r'''
-colours={black=1,white=2,lightGrey=3,yellow=4,lime=5,green=6,grey=7,orange=8} S={} local cx,cy=1,1 local function put(s) s=tostring(s) S[cy]=S[cy] or {} for i=1,#s do S[cy][cx]=s:sub(i,i) cx=cx+1 end end
+colours={black=1,white=2,lightGrey=3,yellow=4,lime=5,green=6,red=9,grey=7,orange=8} S={} local cx,cy=1,1 local function put(s) s=tostring(s) S[cy]=S[cy] or {} for i=1,#s do S[cy][cx]=s:sub(i,i) cx=cx+1 end end
 term.clear=function() S={} end term.setCursorPos=function(x,y) cx,cy=x,y end term.write=put term.setTextColour=function(c) assert(c,'colour') end term.setBackgroundColour=function(c) assert(c,'colour') end
 local op=print print=function(...) op(...) put((...)) cx,cy=1,cy+1 end
 function screen() local o={} for y=1,19 do local l='' for x=1,51 do l=l..(S[y] and S[y][x] or ' ') end o[y]=l end return table.concat(o,'\n') end
@@ -42,10 +42,26 @@ g.maker(239); g.unitn(1,'ic2:x',5); g.unitn(2)
 for a in ('5','218','239'): L.execute(f"answers[#answers+1]='{a}'")
 g.start(S); go(L,g,60)
 T='\n'.join(g.logs.values()); ok('no condenser with that number' in T and 'That one makes blaze rods' in T,'setup refuses wrong numbers'); ok('239: nothing yet' in T,'setup lists the empty condenser')
-ok('Farms          18' in text(g),'finds 18 farms')
+ok('Farms          18 make' in text(g),'finds 18 farms')
 ok(g.U['industrialforegoing:black_hole_unit_2'].item.name=='projecte:rm_furnace' and g.U['industrialforegoing:black_hole_unit_1'].item.count==5,'furnaces go to a free unit, other unit untouched')
-c=g.calls; go(L,g,100); print('calls per second',(g.calls-c)/100); ok((g.calls-c)/100<12,'light on the server'); go(L,g,600); import re; t=text(g); print(t); pm=float(re.search(r'Per minute +([\d.]+)',t).group(1)); rs=int(re.search(r'Rods +([\d,]+)',t).group(1).replace(',','')); ok(abs(pm-rs*60/6510)<.35,'rates agree'); ok('k per second' in t,'EMC shown')
+c=g.calls; go(L,g,100); print('calls per second',(g.calls-c)/100); ok((g.calls-c)/100<14,'light on the server'); go(L,g,600); import re; t=text(g); print(t); pm=float(re.search(r'Per minute +([\d.]+)',t).group(1)); rs=int(re.search(r'Rods +([\d,]+)',t).group(1).replace(',','')); ok(abs(pm-rs*60/6510)<.35,'rates agree'); ok('k per second' in t,'EMC shown')
 L2,h=new(); h.farm(1,14); h.maker(2); h.unitn(1); L2.execute("answers={'2'}"); h.start(S); go(L2,h,60,False); ok(rods(h,1)==640,'leaves 10 stacks in the farm'); ok('1 running low' in text(h),'says when a farm runs low')
+L4,f=new(); [f.farm(n,42) for n in range(1,7)]; f.maker(9); f.unitn(1); L4.execute("answers={'9'}"); f.start(S)
+# farms 1-5 make 30/s, farm 6 only 5/s
+L4.execute(r'''function world() for n,t in pairs(C) do if t.farm then local left=n:match('_6$') and 5 or 30 for s=43,84 do t[s]=t[s] or {name='minecraft:blaze_rod',damage=0,count=0} local a=math.min(left,64-t[s].count) t[s].count=t[s].count+a left=left-a if t[s].count==0 then t[s]=nil end end elseif t.emc then for s=1,42 do t[s]=nil end end end end''')
+go(L4,f,400); print(text(f)); ok('Limited by     the farms' in text(f),'sees that the farms are the limit')
+L4.execute("events[#events+1]={'char','f'}"); go(L4,f,2); t=text(f); print(t); R={int(a):int(b) for a,b in re.findall(r'(\d+) +\d+st >?(\d+)/s',t)}; print(R)
+ok(all(25<=R[n]<=35 for n in range(1,6)) and 3<=R[6]<=8,'measures each farm, finds the slow one'); L4.execute("events[#events+1]={'char','f'}"); go(L4,f,2); ok('FACTORY' in text(f),'F goes back')
+L5,k=new(); [k.farm(n,42) for n in range(1,19)]; k.maker(99); k.unitn(1); L5.execute("files['.factory']='{speed=20,goal=5000}' answers={'99'}")
+L5.execute(r'''function world() for _,t in pairs(C) do if t.farm then for s=43,84 do t[s]={name='minecraft:blaze_rod',damage=0,count=64} end end end end
+local eat=0 local st=step function step(d) return st(d) end''')
+# the real condenser eats one stack per tick
+L5.execute(r'''function bite() local t=C['projecte:condenser_mk2_99'] for s=1,42 do if t[s] then t.emc=t.emc+t[s].count t[s]=nil break end end while t.emc>=COST do t.emc=t.emc-COST for s=43,84 do if not t[s] then t[s]={name='projecte:rm_furnace',damage=0,count=1} break elseif t[s].count<64 then t[s].count=t[s].count+1 break end end end end''')
+k.start(S)
+for z in range(400*20):
+    k.step(.05); k.bite()
+    if z%20==0: k.world()
+t=text(k); print(t); rs=int(re.search(r'Rods +([\d,]+)',t).group(1).replace(',','')); ok(1100<=rs<=1290,f'speed 20 reaches the condenser limit ({rs}/s)'); ok('the furnace condenser' in t,'says what limits it')
 L3,q=new(); [q.farm(n,42) for n in (1,2,3)]; q.maker(9); q.unitn(4,'projecte:rm_furnace',998); q.unitn(5); L3.execute("answers={'9'}"); q.start(S); go(L3,q,200)
 n=q.U['industrialforegoing:black_hole_unit_4'].item.count; ok(1000<=n<=1003 and q.U['industrialforegoing:black_hole_unit_5'].item is None and 'Goal reached' in text(q),f'uses the existing unit and stops at the goal ({n})')
 m=text(q); print(m); go(L3,q,60); ok('Goal reached' in text(q) and q.U['industrialforegoing:black_hole_unit_4'].item.count==n,'rests'); L3.execute("events[#events+1]={'terminate'}"); 

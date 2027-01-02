@@ -36,9 +36,9 @@ local function find(what)
   return l
 end
 local function together(list, fn)
-  for i = 1, #list, 16 do
+  for i = 1, #list, 8 do
     local jobs = {}
-    for j = i, math.min(i + 15, #list) do jobs[#jobs + 1] = function() pcall(fn, list[j]) end end
+    for j = i, math.min(i + 7, #list) do jobs[#jobs + 1] = function() pcall(fn, list[j]) end end
     parallel.waitForAll(unpack(jobs))
   end
 end
@@ -78,7 +78,11 @@ end
 
 -- ---------- work ----------
 local farms, turn, moved, state = {}, 0, 0, "Starting..."
-local made, low = 0, {}     -- furnaces stored since start, farms down to their reserve
+local lastMove = os.clock() - 1
+local made = 0              -- furnaces stored since start
+local seen = {}             -- per farm: rods it had, how many we left, when, and what it makes per second
+local FULL = 42 * 64
+local page = "main"
 local unit, stock, product = nil, 0, cfg.product
 local lookAgain, recount, looked = 0, 0, -99
 
@@ -133,23 +137,47 @@ local function step()
   end
   if item and not unit then state = "No free black hole unit for the furnaces" return end
   if stock + count >= cfg.goal then state = "Goal reached, resting" return end
-  -- spare rods -> furnace condenser, one farm per second
-  local waiting = 0
-  for s, i in pairs(l) do if s < OUT then waiting = waiting + i.count end end
-  if waiting > 30 * 64 then state = "Furnace condenser is busy" return end
-  if #farms == 0 then state = "No blaze rod farms found" lookAgain = math.min(lookAgain, os.clock() + 30) return end
-  turn = turn % #farms + 1
-  local _, have, fl = output(farms[turn])
-  local left = cfg.speed
-  low[farms[turn]] = have - 64 < RESERVE or nil
-  for s, i in pairs(fl) do
-    if left == 0 or have - i.count < RESERVE then break end
-    if s >= OUT and i.name == ROD then
-      local n = call(farms[turn], "pushItems", cfg.maker, s) or 0
-      moved, have, left = moved + n, have - n, left - 1
-      if n == 0 then break end
+  -- spare rods -> furnace condenser, a few farms at a time, several stacks per tick
+  local used = 0
+  for slot in pairs(l) do if slot < OUT then used = used + 1 end end
+  local now = os.clock()
+  local due = math.floor(math.min(cfg.speed * math.min(now - lastMove, 3), 42 - used) + 0.5)
+  lastMove = now
+  if due <= 0 then state = "Furnace condenser is busy" return end
+  if #farms == 0 then state = "No blaze rod farms found" lookAgain = math.min(lookAgain, now + 30) return end
+  local pick, lists = {}, {}
+  for _ = 1, math.min(#farms, math.ceil(due / 8)) do
+    turn = turn % #farms + 1
+    pick[#pick + 1] = farms[turn]
+  end
+  together(pick, function(n) lists[n] = call(n, "list") end)
+  local jobs = {}
+  for k, n in ipairs(pick) do
+    if lists[n] then
+      local have, slots = 0, {}
+      for slot, i in pairs(lists[n]) do
+        if slot >= OUT and i.name == ROD then have, slots[#slots + 1] = have + i.count, { slot, i.count } end
+      end
+      local f = seen[n] or {}
+      seen[n] = f
+      if f.at and now > f.at then
+        local rate = math.max(0, have - f.left) / (now - f.at)
+        f.rate = f.rate and f.rate * 0.6 + rate * 0.4 or rate
+      end
+      f.full, f.have, f.low, f.left, f.at = have >= FULL, have, have - 64 < RESERVE, have, now
+      table.sort(slots, function(a, b) return a[2] > b[2] end)
+      local share, plan = math.ceil((due - #jobs) / (#pick - k + 1)), have
+      for _, q in ipairs(slots) do
+        if share <= 0 or plan - q[2] < RESERVE then break end
+        share, plan = share - 1, plan - q[2]
+        jobs[#jobs + 1] = { n, q[1], f }
+      end
     end
   end
+  together(jobs, function(q)
+    local n = call(q[1], "pushItems", cfg.maker, q[2]) or 0
+    moved, q[3].left = moved + n, q[3].left - n
+  end)
   state = "Making furnaces"
 end
 
@@ -176,6 +204,39 @@ local function line(y, a, b, colour)
   term.setTextColour(colour or colours.white)
   term.write(b)
 end
+local function showFarms()
+  term.setBackgroundColour(colours.black)
+  term.clear()
+  term.setCursorPos(1, 1)
+  term.setTextColour(colours.yellow)
+  term.write("FARMS: stacks inside, rods made per second")
+  local best = 0
+  for _, n in ipairs(farms) do best = math.max(best, seen[n] and seen[n].rate or 0) end
+  local l = {}
+  for _, n in ipairs(farms) do l[#l + 1] = n end
+  table.sort(l, function(a, b)
+    local x, y = seen[a] and seen[a].rate or 1e9, seen[b] and seen[b].rate or 1e9
+    if x ~= y then return x < y end
+    return a < b
+  end)
+  for i, n in ipairs(l) do
+    if i > 45 then break end
+    local f = seen[n] or {}
+    term.setCursorPos(1 + math.floor((i - 1) / 15) * 17, 3 + (i - 1) % 15)
+    term.setTextColour(not f.rate and colours.grey or f.full and colours.lime or f.rate < best / 2 and colours.red
+      or f.low and colours.orange or colours.white)
+    term.write(("%4s %2dst %s"):format(n:match("%d+$"), math.floor((f.have or 0) / 64),
+      f.rate and (f.full and ">" or "") .. math.floor(f.rate + 0.5) .. "/s" or "..."))
+  end
+  term.setCursorPos(1, 18)
+  term.setTextColour(colours.red) term.write("slow ")
+  term.setTextColour(colours.orange) term.write("empty: we take it all ")
+  term.setTextColour(colours.lime) term.write("full: has more")
+  term.setCursorPos(1, 19)
+  term.setTextColour(colours.grey)
+  term.write("F = back")
+  term.setTextColour(colours.white)
+end
 local function show()
   local now = os.clock()
   log[#log + 1] = { now, moved, made }
@@ -183,8 +244,13 @@ local function show()
   local span = now - log[1][1]
   local rods = span > 0 and (moved - log[1][2]) / span or 0
   local per = span >= 60 and (made - log[1][3]) / span * 60 or nil
-  local lows = 0
-  for _ in pairs(low) do lows = lows + 1 end
+  if page == "farms" then return showFarms() end
+  local lows, makes = 0, 0
+  for _, n in ipairs(farms) do
+    local f = seen[n] or {}
+    if f.low then lows = lows + 1 end
+    makes = makes + (f.rate or 0)
+  end
   term.setBackgroundColour(colours.black)
   term.clear()
   term.setCursorPos(1, 1)
@@ -203,22 +269,32 @@ local function show()
   line(9, "Goal in", stock >= cfg.goal and "reached" or per and per > 0 and time((cfg.goal - stock) / per * 60) or "-")
   line(11, "Rods", commas(rods) .. " per second")
   line(12, "EMC", short(rods * ROD_EMC) .. " per second")
-  line(13, "Farms", #farms .. (lows > 0 and " (" .. lows .. " running low)" or ""), lows > 0 and colours.orange)
+  line(13, "Farms", #farms .. " make " .. commas(makes) .. "/s" .. (lows > 0 and ", " .. lows .. " running low" or ""), lows > 0 and colours.orange)
   line(14, "Made", commas(made) .. " in " .. time(now - began) .. " since start")
   line(15, "Stored in", unit and "unit " .. (unit:match("%d+$") or unit) or "-")
+  line(16, "Limited by", lows > 0 and rods < cfg.speed * 64 * 0.85 and "the farms" or cfg.speed < 20 and "factory speed " .. cfg.speed .. " (max 20)" or "the furnace condenser")
   term.setCursorPos(1, 17)
   term.setTextColour(state == "Making furnaces" and colours.lime or colours.orange)
   print(state)
   term.setTextColour(colours.grey)
-  term.write("Hold Ctrl+T to stop")
+  term.write("F = farm details   Hold Ctrl+T to stop")
   term.setTextColour(colours.white)
 end
-while true do
-  local ok, err = pcall(step)
-  if not ok then
-    if tostring(err):find("Terminated") then print("Stopped.") return end
-    state = tostring(err)
+local function work()
+  while true do
+    local ok, err = pcall(step)
+    if not ok then
+      if tostring(err):find("Terminated") then error(err, 0) end
+      state = tostring(err)
+    end
+    show()
+    sleep(ok and 1 or 5)
   end
-  show()
-  sleep(ok and 1 or 5)
 end
+local function keyboard()
+  while true do
+    local _, c = os.pullEvent("char")
+    if c:lower() == "f" then page = page == "main" and "farms" or "main" show() end
+  end
+end
+parallel.waitForAny(work, keyboard)
