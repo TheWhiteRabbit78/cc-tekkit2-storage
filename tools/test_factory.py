@@ -23,23 +23,29 @@ call=function(n,m,a,b) tick() local c,u=C[n],U[n]
   for s=1,42 do if not C[a][s] then local k=i.count C[a][s]={name=i.name,damage=0,count=k} c[b]=nil return k end end return 0 end error(m) end}
 '''
 def new():
-    L=l.LuaRuntime(encoding='latin1'); L.eval('function(s) return loadstring(s)(51,19) end')(MOCK); L.execute(W); return L,L.globals()
+    L=l.LuaRuntime(encoding='latin1'); L.eval('function(s) return loadstring(s)(51,19) end')(MOCK); L.execute(W); L.execute(SCR); return L,L.globals()
+SCR=r'''
+colours={black=1,white=2,lightGrey=3,yellow=4,lime=5,green=6,grey=7,orange=8} S={} local cx,cy=1,1 local function put(s) s=tostring(s) S[cy]=S[cy] or {} for i=1,#s do S[cy][cx]=s:sub(i,i) cx=cx+1 end end
+term.clear=function() S={} end term.setCursorPos=function(x,y) cx,cy=x,y end term.write=put term.setTextColour=function(c) assert(c,'colour') end term.setBackgroundColour=function(c) assert(c,'colour') end
+local op=print print=function(...) op(...) put((...)) cx,cy=1,cy+1 end
+function screen() local o={} for y=1,19 do local l='' for x=1,51 do l=l..(S[y] and S[y][x] or ' ') end o[y]=l end return table.concat(o,'\n') end
+'''
 def rods(g,n): return sum(v.count for k,v in g.C['projecte:condenser_mk2_%d'%n].items() if isinstance(k,int))
 def go(L,g,sec,refill=True):
     for _ in range(sec):
         g.step(1)
         if refill: g.world()
-def text(g): return '\n'.join(list(g.logs.values())[-12:])
+def text(g): return g.screen()
 L,g=new()
 for n in range(218,236): g.farm(n,42)
 g.maker(239); g.unitn(1,'ic2:x',5); g.unitn(2)
 for a in ('5','218','239'): L.execute(f"answers[#answers+1]='{a}'")
 g.start(S); go(L,g,60)
 T='\n'.join(g.logs.values()); ok('no condenser with that number' in T and 'That one makes blaze rods' in T,'setup refuses wrong numbers'); ok('239: nothing yet' in T,'setup lists the empty condenser')
-ok('Farms:      18' in text(g),'finds 18 farms')
+ok('Farms          18' in text(g),'finds 18 farms')
 ok(g.U['industrialforegoing:black_hole_unit_2'].item.name=='projecte:rm_furnace' and g.U['industrialforegoing:black_hole_unit_1'].item.count==5,'furnaces go to a free unit, other unit untouched')
-c=g.calls; go(L,g,100); print('calls per second',(g.calls-c)/100); ok((g.calls-c)/100<12,'light on the server')
-L2,h=new(); h.farm(1,14); h.maker(2); h.unitn(1); L2.execute("answers={'2'}"); h.start(S); go(L2,h,60,False); ok(rods(h,1)==640,'leaves 10 stacks in the farm')
+c=g.calls; go(L,g,100); print('calls per second',(g.calls-c)/100); ok((g.calls-c)/100<12,'light on the server'); go(L,g,600); import re; t=text(g); print(t); pm=float(re.search(r'Per minute +([\d.]+)',t).group(1)); rs=int(re.search(r'Rods +([\d,]+)',t).group(1).replace(',','')); ok(abs(pm-rs*60/6510)<.35,'rates agree'); ok('k per second' in t,'EMC shown')
+L2,h=new(); h.farm(1,14); h.maker(2); h.unitn(1); L2.execute("answers={'2'}"); h.start(S); go(L2,h,60,False); ok(rods(h,1)==640,'leaves 10 stacks in the farm'); ok('1 running low' in text(h),'says when a farm runs low')
 L3,q=new(); [q.farm(n,42) for n in (1,2,3)]; q.maker(9); q.unitn(4,'projecte:rm_furnace',998); q.unitn(5); L3.execute("answers={'9'}"); q.start(S); go(L3,q,200)
 n=q.U['industrialforegoing:black_hole_unit_4'].item.count; ok(1000<=n<=1003 and q.U['industrialforegoing:black_hole_unit_5'].item is None and 'Goal reached' in text(q),f'uses the existing unit and stops at the goal ({n})')
 m=text(q); print(m); go(L3,q,60); ok('Goal reached' in text(q) and q.U['industrialforegoing:black_hole_unit_4'].item.count==n,'rests'); L3.execute("events[#events+1]={'terminate'}"); 

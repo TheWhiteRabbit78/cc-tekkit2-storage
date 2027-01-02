@@ -78,6 +78,7 @@ end
 
 -- ---------- work ----------
 local farms, turn, moved, state = {}, 0, 0, "Starting..."
+local made, low = 0, {}     -- furnaces stored since start, farms down to their reserve
 local unit, stock, product = nil, 0, cfg.product
 local lookAgain, recount, looked = 0, 0, -99
 
@@ -125,7 +126,7 @@ local function step()
       if s >= OUT and tries < 4 then
         tries = tries + 1
         local n = call(cfg.maker, "pushItems", unit, s) or 0
-        stock, count = stock + n, count - n
+        stock, count, made = stock + n, count - n, made + n
         if n == 0 then unit = nil break end
       end
     end
@@ -140,6 +141,7 @@ local function step()
   turn = turn % #farms + 1
   local _, have, fl = output(farms[turn])
   local left = cfg.speed
+  low[farms[turn]] = have - 64 < RESERVE or nil
   for s, i in pairs(fl) do
     if left == 0 or have - i.count < RESERVE then break end
     if s >= OUT and i.name == ROD then
@@ -151,19 +153,65 @@ local function step()
   state = "Making furnaces"
 end
 
-local began = os.clock()
+local ROD_EMC = 1536
+local WINDOW = 300          -- rates are measured over the last 5 minutes
+local began, log = os.clock(), {}
+local function short(n)
+  for _, u in ipairs({ { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "k" } }) do
+    if n >= u[1] then return ("%.1f%s"):format(n / u[1], u[2]) end
+  end
+  return ("%d"):format(n)
+end
+local function time(sec)
+  local m = math.floor(sec / 60)
+  if m >= 1440 then return ("%dd %dh"):format(math.floor(m / 1440), math.floor(m % 1440 / 60)) end
+  if m >= 60 then return ("%dh %dm"):format(math.floor(m / 60), m % 60) end
+  return m .. "m"
+end
+local function line(y, a, b, colour)
+  term.setCursorPos(1, y)
+  term.setTextColour(colours.lightGrey)
+  term.write(a)
+  term.setCursorPos(16, y)
+  term.setTextColour(colour or colours.white)
+  term.write(b)
+end
 local function show()
-  term.clear() term.setCursorPos(1, 1)
-  print("FACTORY  step 1: blaze rods > RM furnaces")
-  print("")
-  print("Farms:      " .. #farms)
-  print("Furnaces:   " .. commas(stock) .. " of " .. commas(cfg.goal))
-  print("Rods used:  " .. commas(moved) .. " (" .. commas(moved / math.max(1, os.clock() - began)) .. " per second)")
-  print("Stored in:  " .. (unit and "unit " .. (unit:match("%d+$") or unit) or "-"))
-  print("")
+  local now = os.clock()
+  log[#log + 1] = { now, moved, made }
+  while now - log[1][1] > WINDOW do table.remove(log, 1) end
+  local span = now - log[1][1]
+  local rods = span > 0 and (moved - log[1][2]) / span or 0
+  local per = span >= 60 and (made - log[1][3]) / span * 60 or nil
+  local lows = 0
+  for _ in pairs(low) do lows = lows + 1 end
+  term.setBackgroundColour(colours.black)
+  term.clear()
+  term.setCursorPos(1, 1)
+  term.setTextColour(colours.yellow)
+  term.write("FACTORY: blaze rods > RM furnaces")
+  line(3, "In storage", commas(stock) .. " of " .. commas(cfg.goal), colours.lime)
+  local p = math.min(1, stock / cfg.goal)
+  term.setCursorPos(1, 4)
+  term.setBackgroundColour(colours.green) term.write((" "):rep(math.floor(p * 40)))
+  term.setBackgroundColour(colours.grey) term.write((" "):rep(40 - math.floor(p * 40)))
+  term.setBackgroundColour(colours.black)
+  term.setTextColour(colours.white) term.write((" %.1f%%"):format(p * 100))
+  line(6, "Per minute", per and ("%.1f furnaces"):format(per) or "measuring...")
+  line(7, "Per hour", per and commas(per * 60) .. " furnaces" or "-")
+  line(8, "Per day", per and commas(per * 1440) .. " furnaces" or "-")
+  line(9, "Goal in", stock >= cfg.goal and "reached" or per and per > 0 and time((cfg.goal - stock) / per * 60) or "-")
+  line(11, "Rods", commas(rods) .. " per second")
+  line(12, "EMC", short(rods * ROD_EMC) .. " per second")
+  line(13, "Farms", #farms .. (lows > 0 and " (" .. lows .. " running low)" or ""), lows > 0 and colours.orange)
+  line(14, "Made", commas(made) .. " in " .. time(now - began) .. " since start")
+  line(15, "Stored in", unit and "unit " .. (unit:match("%d+$") or unit) or "-")
+  term.setCursorPos(1, 17)
+  term.setTextColour(state == "Making furnaces" and colours.lime or colours.orange)
   print(state)
-  print("")
-  print("Hold Ctrl+T to stop")
+  term.setTextColour(colours.grey)
+  term.write("Hold Ctrl+T to stop")
+  term.setTextColour(colours.white)
 end
 while true do
   local ok, err = pcall(step)
