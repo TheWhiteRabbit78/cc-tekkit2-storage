@@ -84,6 +84,52 @@ for z in range(1200):
     m.step(.05); m.bite()
     if z%20==0: m.world()
 t=text(m); print(t); ok('250 is missing' in t and m.U['industrialforegoing:black_hole_unit_1'].item.count>b+15,'a broken condenser does not stop the others')
+# ---------- monitor ----------
+MON=r'''MW,MH=158,76 mon={} G={} rowsSent=0 local cx,cy,sc=1,1,1
+colours.cyan=10 mon.setTextScale=function(x) sc=x G={} end mon.getSize=function() return math.floor(MW*.5/sc),math.floor(MH*.5/sc) end mon.setCursorPos=function(x,y) cx,cy=x,y end
+mon.setPaletteColour=function(c,v) assert(c and v) end mon.blit=function(t,f,b) assert(#t==#f and #t==#b and #t==(mon.getSize()),'blit') rowsSent=rowsSent+1 G[cy]={t,f,b} end
+peripheral.getType=function(n) if n=='left' then return 'monitor' end if n=='monitor_7' then return 'monitor' end end
+peripheral.wrap=function(n) assert(n=='left','took the storage monitor') return mon end
+for _,t in pairs(C) do if t.farm then t.rate=30+#tostring(t)%3*35 end end'''
+def rows(m): return [m.G[y] for y in range(1,(m.mon.getSize())[1]+1)]
+def mt(m): return '\n'.join(r[1] for r in rows(m))
+def pos(m,w):
+    for y,r in enumerate(rows(m),1):
+        if w in r[1]: return r[1].index(w)+1+len(w)//2,y
+    raise SystemExit('not on monitor: '+w+'\n'+mt(m))
+def spin(m,sec):
+    for z in range(int(sec*20)):
+        m.step(.05); m.bite()
+        if z%20==0: m.world()
+def tap(M,m,w,sec=.3): M.execute("events[#events+1]={'monitor_touch','left',%d,%d}"%pos(m,w)); spin(m,sec)
+def png(m,f):
+    from PIL import Image,ImageDraw,ImageFont
+    P={'f':'#11151B','7':'#2A323D','8':'#94A0AE','0':'#F0F3F6','5':'#5BD075','d':'#2C8C48','e':'#E05555','1':'#F0A040','4':'#F5C842','9':'#38A8C8'}
+    R=rows(m); w=len(R[0][1]); i=Image.new('RGB',(w*12,len(R)*18)); d=ImageDraw.Draw(i); ft=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',17)
+    for y,r in enumerate(R):
+        for x in range(w):
+            c=r[1][x]; d.rectangle([x*12,y*18,x*12+11,y*18+17],fill=P[r[3][x]])
+            if c in '\x8f\x83': d.rectangle([x*12,y*18,x*12+11,y*18+(11 if c=='\x8f' else 5)],fill=P[r[2][x]])
+            elif c!=' ': d.text((x*12+1,y*18-1),c,font=ft,fill=P[r[2][x]])
+    i.save(f)
+for size in ((158,76),(114,48),(328,162)):
+    mk=list(range(248,262)); M,m=multi(mk,90,1,'{speed=20,goal=5000}',' '.join(map(str,mk[:3])),MON.replace('158,76','%d,%d'%size)); m.G and spin(m,500)
+    n=(m.mon.getSize())[0]; tag=f'{n}w'; t=mt(m); ok('In storage' in t and 'Limited by' in t and 'the farms' in t,tag+' overview')
+    png(m,f'/tmp/o{n}.png'); k=m.rowsSent; spin(m,10); print('rows sent per second',(m.rowsSent-k)/10)
+    if size[0]==158:
+        c=m.calls; spin(m,20); print('moves and looks per second, 3 condensers:',(m.calls-c)/20)
+    tap(M,m,'+1k'); ok('of 6,000' in mt(m) and '6000' in m.files['.factory'],tag+' goal by tap')
+    x,y=pos(m,'Speed'); M.execute(f"events[#events+1]={{'monitor_touch','left',{x+6},{y}}}"); spin(m,.3); ok('19' in rows(m)[y-1][1][x:],tag+' speed by tap')
+    tap(M,m,'ON',3); b=m.U['industrialforegoing:black_hole_unit_1'].item.count; spin(m,20); ok('Paused' in mt(m) and m.U['industrialforegoing:black_hole_unit_1'].item.count<=b+3,tag+' off'); tap(M,m,'OFF',5); ok('Making furnaces' in mt(m),tag+' on')
+    tap(M,m,'Farms '); t=mt(m); ok('30 farms make' in t and 'stacks' in t,tag+' farms page'); png(m,f'/tmp/f{n}.png')
+    if re.search(r' 1/\d',t): tap(M,m,' > '); ok('2/' in mt(m),tag+' next page')
+    M.execute("farm(300,42) events[#events+1]={'monitor_touch','left',%d,%d}"%pos(m,'Find new')); spin(m,6); ok('31 farms' in mt(m),tag+' finds a new farm')
+    tap(M,m,'Condensers',2); t=mt(m); ok('3 furnace condensers' in t and '251' in t and 'nothing yet' in t,tag+' condensers page')
+    tap(M,m,'251',60); t=mt(m); ok('4 furnace condensers' in t and '_251' in m.files['.factory'],tag+' adds a condenser by tap'); png(m,f'/tmp/c{n}.png')
+    tap(M,m,'249',5); ok('3 furnace condensers' in mt(m) and '_249' not in m.files['.factory'],tag+' removes one by tap')
+    if size[0]==158:
+        M.execute("events[#events+1]={'monitor_resize','left'}"); spin(m,3); ok('Overview' in mt(m),'survives a resize')
+M,m=multi(mk,90,300,'{speed=20,goal=50000}',' '.join(map(str,mk))); c=m.calls; spin(m,20); t=text(m); print(t); print('calls per second, 14 condensers:',(m.calls-c)/20); ok(num(t,'Rods')>=2450 and 'the farms' in t,'14 condensers share 30 farms evenly')
 L3,q=new(); [q.farm(n,42) for n in (1,2,3)]; q.maker(9); q.unitn(4,'projecte:rm_furnace',998); q.unitn(5); L3.execute("answers={'9'}"); q.start(S); go(L3,q,200)
 n=q.U['industrialforegoing:black_hole_unit_4'].item.count; ok(1000<=n<=1003 and q.U['industrialforegoing:black_hole_unit_5'].item is None and 'Goal reached' in text(q),f'uses the existing unit and stops at the goal ({n})')
 m=text(q); print(m); go(L3,q,60); ok('Goal reached' in text(q) and q.U['industrialforegoing:black_hole_unit_4'].item.count==n,'rests'); L3.execute("events[#events+1]={'terminate'}"); 

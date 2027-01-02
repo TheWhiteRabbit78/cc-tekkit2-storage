@@ -21,6 +21,12 @@ local function save()
   f.write(textutils.serialize(cfg))
   f.close()
 end
+if args[1] == "monitor" then      -- only needed when the monitor does not touch the computer
+  cfg.monitor = args[2]
+  save()
+  print(args[2] and "Using monitor " .. args[2] or "Using the monitor next to the computer")
+  return
+end
 if args[1] == "goal" or args[1] == "speed" then
   local n = tonumber(args[2])
   if not n or n < 1 then error("Use: factory " .. args[1] .. " <number>", 0) end
@@ -90,8 +96,9 @@ end
 -- ---------- work ----------
 local farms, turn, moved, state = {}, 0, 0, "Starting..."
 local makers = cfg.makers
-local isMaker, took = {}, {}   -- took: rods each furnace condenser got
-for _, n in ipairs(makers) do isMaker[n], took[n] = true, 0 end
+local isMaker, took, added, wrong = {}, {}, {}, {}   -- took: rods each furnace condenser got
+local info = {}             -- condensers that are neither farm nor furnace condenser, and what's in them
+for _, n in ipairs(makers) do isMaker[n], took[n], added[n] = true, 0, os.clock() end
 local lastMove, crowded, found, active = os.clock() - 1, false, 1, #makers   -- found: share of wanted stacks the farms had
 local made = 0              -- furnaces stored since start
 local seen = {}             -- per farm: rods it had, how many we left, when, and what it makes per second
@@ -101,14 +108,25 @@ local unit, stock, product = nil, 0, cfg.product
 local lookAgain, recount, looked = 0, 0, -99
 
 local function findFarms()
-  farms = {}
+  local new, other = {}, {}
   together(find("condenser_mk2_%d+$"), function(n)
-    if isMaker[n] then return end
-    local i = output(n)
-    if i and i.name == ROD then farms[#farms + 1] = n end
-  end)
-  table.sort(farms)
+    local i, c = output(n)
+    if i and i.name == ROD then
+      if not isMaker[n] then new[#new + 1] = n end
+    else other[n] = i and c .. " " .. i.name:match("([^:]+)$") or "nothing yet" end
+  end, 16)
+  table.sort(new, function(a, b) return tonumber(num(a)) < tonumber(num(b)) end)
+  farms, info = new, other
   lookAgain = os.clock() + 300
+end
+local function toggle(n)     -- add or remove a furnace condenser
+  if isMaker[n] then
+    for i, m in ipairs(makers) do if m == n then table.remove(makers, i) break end end
+    isMaker[n], wrong[n], info[n] = nil, nil, info[n] or "just removed"
+  else
+    makers[#makers + 1], isMaker[n], took[n], added[n] = n, true, took[n] or 0, os.clock()
+  end
+  save()
 end
 local function same(i) return i and product and i.name == product.name and (i.damage or 0) == product.damage end
 local function findUnit()
@@ -126,13 +144,16 @@ end
 local function step()
   if os.clock() >= lookAgain then findFarms() end
   -- look into all furnace condensers
+  local makers = { unpack(makers) }   -- a tap can change the list while we work
+  if #makers == 0 then state = "No furnace condenser chosen" return end
   local inside, good, problem, count = {}, {}, nil, 0
   together(makers, function(n)
     local item, c, l = output(n)
     inside[n] = { item = item, count = c, list = l }
-  end)
+  end, 16)
   for _, n in ipairs(makers) do
     local i = inside[n]
+    wrong[n] = not i and "missing" or i.item and i.item.name == ROD and "makes rods" or nil
     if not i then problem = problem or "Condenser " .. num(n) .. " is missing, check its modem"
     elseif i.item and i.item.name == ROD then problem = problem or "Condenser " .. num(n) .. " makes blaze rods, set it to furnaces"
     else
@@ -142,6 +163,7 @@ local function step()
         save()
       end
       if i.item and not same(i.item) then
+        wrong[n] = "makes " .. i.item.name:match("([^:]+)$")
         problem = problem or "Condenser " .. num(n) .. " makes " .. i.item.name:match("([^:]+)$")
       else
         good[#good + 1], count = n, count + i.count
@@ -171,6 +193,7 @@ local function step()
     end)
   end
   if count > 0 and not unit then state = "No free black hole unit for the furnaces" return end
+  if cfg.paused then state, lastMove = "Paused", os.clock() return end
   if stock + count >= cfg.goal then state = "Goal reached, resting" return end
   -- spare rods -> furnace condensers, a few farms at a time, several stacks per tick
   local now = os.clock()
@@ -191,11 +214,12 @@ local function step()
   if due == 0 then state = problem or "Furnace condensers are busy" return end
   if #farms == 0 then state = "No blaze rod farms found" lookAgain = math.min(lookAgain, now + 30) return end
   local pick, lists = {}, {}
-  for _ = 1, math.min(#farms, math.ceil(due / 8)) do
+  -- every farm gets a visit every 3 seconds or so, that is plenty: it can hold 32 spare stacks
+  for _ = 1, math.min(math.ceil(#farms / 3), math.ceil(due / 8)) do
     turn = turn % #farms + 1
     pick[#pick + 1] = farms[turn]
   end
-  together(pick, function(n) lists[n] = call(n, "list") end)
+  together(pick, function(n) lists[n] = call(n, "list") end, 16)
   local jobs = {}
   for k, n in ipairs(pick) do
     if lists[n] then
@@ -213,7 +237,7 @@ local function step()
       table.sort(slots, function(a, b) return a[2] > b[2] end)
       local share, plan = math.ceil((due - #jobs) / (#pick - k + 1)), have
       for _, q in ipairs(slots) do
-        if share <= 0 or plan - q[2] < RESERVE then break end
+        if share <= 0 or q[2] < 32 or plan - q[2] < RESERVE then break end   -- no tiny stacks
         share, plan = share - 1, plan - q[2]
         jobs[#jobs + 1] = { n, q[1], f, goals[#jobs + 1] }
       end
@@ -250,6 +274,40 @@ local function line(y, a, b, colour)
   term.setTextColour(colour or colours.white)
   term.write(b)
 end
+local st = {}                -- the numbers on screen
+local hist, histAt, histMoved = {}, os.clock(), 0
+local STEP = 20             -- seconds per bar in the chart
+local function stats()
+  local now = os.clock()
+  local t = {}
+  for n, c in pairs(took) do t[n] = c end
+  log[#log + 1] = { now, moved, made, t }
+  while now - log[1][1] > WINDOW do table.remove(log, 1) end
+  local span = now - log[1][1]
+  st.rods = span > 0 and (moved - log[1][2]) / span or 0
+  st.per = span >= 60 and (made - log[1][3]) / span * 60 or nil
+  st.each, st.lows, st.makes, st.full = {}, 0, 0, 0
+  for _, n in ipairs(makers) do
+    local time = math.min(span, now - added[n])
+    st.each[n] = time > 0 and (took[n] - (log[1][4][n] or 0)) / time or 0
+  end
+  for _, n in ipairs(farms) do
+    local f = seen[n] or {}
+    if f.low then st.lows = st.lows + 1 end
+    if f.full then st.full = st.full + 1 end
+    st.makes = st.makes + (f.rate or 0)
+  end
+  st.left = stock >= cfg.goal and "reached" or st.per and st.per > 0 and time((cfg.goal - stock) / st.per * 60) or "-"
+  local behind = st.rods < cfg.speed * 64 * active * 0.85
+  st.limit = cfg.paused and "you, it's paused" or stock >= cfg.goal and "the goal" or found < 0.9 and "the farms"
+    or cfg.speed < 20 and "factory speed " .. cfg.speed .. " (max 20)"
+    or behind and not crowded and "this computer" or "the furnace condensers"
+  if now - histAt >= STEP then
+    hist[#hist + 1] = (moved - histMoved) / (now - histAt) * ROD_EMC
+    histAt, histMoved = now, moved
+    if #hist > 200 then table.remove(hist, 1) end
+  end
+end
 local function showFarms()
   term.setBackgroundColour(colours.black)
   term.clear()
@@ -283,22 +341,7 @@ local function showFarms()
   term.write("F = back")
   term.setTextColour(colours.white)
 end
-local function show()
-  local now = os.clock()
-  local t = {}
-  for n, c in pairs(took) do t[n] = c end
-  log[#log + 1] = { now, moved, made, t }
-  while now - log[1][1] > WINDOW do table.remove(log, 1) end
-  local span = now - log[1][1]
-  local rods = span > 0 and (moved - log[1][2]) / span or 0
-  local per = span >= 60 and (made - log[1][3]) / span * 60 or nil
-  if page == "farms" then return showFarms() end
-  local lows, makes = 0, 0
-  for _, n in ipairs(farms) do
-    local f = seen[n] or {}
-    if f.low then lows = lows + 1 end
-    makes = makes + (f.rate or 0)
-  end
+local function showMain()
   term.setBackgroundColour(colours.black)
   term.clear()
   term.setCursorPos(1, 1)
@@ -306,6 +349,7 @@ local function show()
   term.write("FACTORY: blaze rods > RM furnaces")
   line(3, "In storage", commas(stock) .. " of " .. commas(cfg.goal), colours.lime)
   local p = math.min(1, stock / cfg.goal)
+  local per, rods, lows, makes = st.per, st.rods, st.lows, st.makes
   term.setCursorPos(1, 4)
   term.setBackgroundColour(colours.green) term.write((" "):rep(math.floor(p * 40)))
   term.setBackgroundColour(colours.grey) term.write((" "):rep(40 - math.floor(p * 40)))
@@ -314,19 +358,16 @@ local function show()
   line(6, "Per minute", per and ("%.1f furnaces"):format(per) or "measuring...")
   line(7, "Per hour", per and commas(per * 60) .. " furnaces" or "-")
   line(8, "Per day", per and commas(per * 1440) .. " furnaces" or "-")
-  line(9, "Goal in", stock >= cfg.goal and "reached" or per and per > 0 and time((cfg.goal - stock) / per * 60) or "-")
+  line(9, "Goal in", st.left)
   line(11, "Rods", commas(rods) .. " per second")
   line(12, "EMC", short(rods * ROD_EMC) .. " per second")
   line(13, "Farms", #farms .. " make " .. commas(makes) .. "/s" .. (lows > 0 and ", " .. lows .. " running low" or ""), lows > 0 and colours.orange)
   local each = {}
-  for _, n in ipairs(makers) do each[#each + 1] = num(n) .. ": " .. short(span > 0 and (took[n] - log[1][4][n]) / span or 0) end
+  for _, n in ipairs(makers) do each[#each + 1] = num(n) .. ": " .. short(st.each[n]) end
   line(14, "Condensers", #makers > 3 and #makers .. " take " .. commas(rods / #makers) .. "/s each" or table.concat(each, "  "))
-  line(15, "Made", commas(made) .. " in " .. time(now - began) .. " since start")
+  line(15, "Made", commas(made) .. " in " .. time(os.clock() - began) .. " since start")
   line(16, "Stored in", unit and "unit " .. num(unit) or "-")
-  local behind = rods < cfg.speed * 64 * active * 0.85
-  line(17, "Limited by", stock >= cfg.goal and "the goal" or found < 0.9 and "the farms"
-    or cfg.speed < 20 and "factory speed " .. cfg.speed .. " (max 20)"
-    or behind and not crowded and "this computer" or "the furnace condensers")
+  line(17, "Limited by", st.limit)
   term.setCursorPos(1, 18)
   term.setTextColour(state == "Making furnaces" and colours.lime or colours.orange)
   term.write(state:sub(1, 51))
@@ -335,6 +376,198 @@ local function show()
   term.write("F = farm details   Hold Ctrl+T to stop")
   term.setTextColour(colours.white)
 end
+
+-- ---------- monitor ----------
+local mon, monName, W, H, drawn
+local buttons, tab, pageNo = {}, "overview", 1
+local T, F, B               -- one table of characters per row: text, text colour, background
+local function findMonitor()
+  local best, size
+  for _, n in ipairs(cfg.monitor and { cfg.monitor } or { "top", "left", "right", "front", "back", "bottom" }) do
+    if peripheral.getType(n) == "monitor" then
+      local m = peripheral.wrap(n)
+      for _, scale in ipairs({ 2, 1.5, 1, 0.5 }) do
+        m.setTextScale(scale)
+        local w, h = m.getSize()
+        if w >= 57 and h >= 30 or scale == 0.5 then
+          if not best or w * h * scale * scale > size then best, monName, W, H, size = m, n, w, h, w * h * scale * scale end
+          break
+        end
+      end
+    end
+  end
+  mon, drawn = best, {}
+  if mon and mon.setPaletteColour then
+    for c, v in pairs({ [colours.black] = 0x11151B, [colours.grey] = 0x2A323D, [colours.lightGrey] = 0x94A0AE, [colours.white] = 0xF0F3F6,
+      [colours.lime] = 0x5BD075, [colours.green] = 0x2C8C48, [colours.red] = 0xE05555, [colours.orange] = 0xF0A040,
+      [colours.yellow] = 0xF5C842, [colours.cyan] = 0x38A8C8 }) do mon.setPaletteColour(c, v) end
+  end
+end
+local function put(x, y, text, f, b)
+  if y < 1 or y > H then return end
+  for i = 1, #text do
+    local c = x + i - 1
+    if c >= 1 and c <= W then
+      T[y][c] = text:sub(i, i)
+      F[y][c] = f or "0"
+      if b then B[y][c] = b end
+    end
+  end
+end
+local function box(x, y, w, h, b) for r = y, y + h - 1 do put(x, r, (" "):rep(w), "0", b) end end
+local function button(x, y, text, f, b, act)     -- 3 rows high, returns where the next one goes
+  box(x, y, #text + 2, 3, b)
+  put(x + 1, y + 1, text, f)
+  buttons[#buttons + 1] = { x, y, x + #text + 1, y + 2, act }
+  return x + #text + 3
+end
+local function bar(x, y, w, part, colour)
+  put(x, y, (" "):rep(w), "0", "7")
+  put(x, y, (" "):rep(math.floor(w * math.max(0, math.min(1, part)) + 0.5)), "0", colour)
+end
+local function drawOverview()
+  put(2, 7, "In storage", "8")
+  put(14, 7, commas(stock), "5")
+  local goal = "of " .. commas(cfg.goal) .. (" (%.1f%%)"):format(math.min(1, stock / cfg.goal) * 100)
+  put(15 + #commas(stock), 7, goal, "0")
+  local left = st.left == "-" and "" or st.left == "reached" and "goal reached" or "goal in " .. st.left
+  put(W - #left, 7, left, "4")
+  bar(2, 8, W - 2, stock / cfg.goal, "d")
+  bar(2, 9, W - 2, stock / cfg.goal, "d")
+  local half = math.floor(W / 2) + 1
+  for i, q in ipairs({
+    { "Per minute", st.per and ("%.1f furnaces"):format(st.per) or "measuring..." }, { "EMC", short(st.rods * ROD_EMC) .. " per second" },
+    { "Per hour", st.per and commas(st.per * 60) or "-" }, { "Rods", commas(st.rods) .. " per second" },
+    { "Per day", st.per and commas(st.per * 1440) or "-" }, { "Farms", #farms .. " make " .. commas(st.makes) .. "/s" },
+    { "Made", commas(made) .. " in " .. time(os.clock() - began) }, { "Condensers", #makers .. " in use" },
+  }) do
+    local x, y = i % 2 == 1 and 2 or half, 11 + math.floor((i - 1) / 2)
+    put(x, y, q[1], "8")
+    put(x + 12, y, q[2], "0")
+  end
+  put(2, 15, "Limited by", "8")
+  put(14, 15, st.limit, "1")
+  -- chart
+  local top, low = 18, H - 5
+  if low - top >= 3 then
+    local n = math.min(#hist, W - 2)
+    put(2, 17, "EMC per second, last " .. math.max(1, math.floor(n * STEP / 60 + 0.5)) .. " min", "8")
+    local most = 1
+    for i = #hist - n + 1, #hist do most = math.max(most, hist[i]) end
+    if n > 0 then local t = "top " .. short(most) put(W - #t, 17, t, "9") end
+    box(2, top, W - 2, low - top + 1, "7")
+    for i = 1, n do
+      local v = math.floor(hist[#hist - n + i] / most * (low - top + 1) * 3 + 0.5)
+      for r = 0, math.floor(v / 3) - 1 do put(W - 1 - n + i, low - r, " ", "0", "9") end
+      if v % 3 > 0 then put(W - 1 - n + i, low - math.floor(v / 3), v % 3 == 1 and "\143" or "\131", "7", "9") end
+    end
+  end
+  -- goal and speed
+  local function goalBy(d) return function() cfg.goal = math.max(100, cfg.goal + d) save() end end
+  local function speedBy(d) return function() cfg.speed = math.max(1, math.min(20, cfg.speed + d)) save() end end
+  local y = H - 2
+  put(2, y + 1, "Goal", "8")
+  local x = 7
+  if W >= 70 then x = button(x, y, "-10k", "0", "7", goalBy(-10000)) end
+  x = button(x, y, "-1k", "0", "7", goalBy(-1000))
+  put(x, y + 1, commas(cfg.goal), "0")
+  x = button(x + #commas(cfg.goal) + 1, y, "+1k", "0", "7", goalBy(1000))
+  if W >= 70 then x = button(x, y, "+10k", "0", "7", goalBy(10000)) end
+  x = W - 15
+  put(x - 6, y + 1, "Speed", "8")
+  x = button(x, y, " - ", "0", "7", speedBy(-1))
+  put(x, y + 1, tostring(cfg.speed), "0")
+  button(x + 3, y, " + ", "0", "7", speedBy(1))
+end
+local function tiles(list, top, draw)            -- tiles of 18x3, with pages when they don't fit
+  local cols = math.floor((W - 1) / 19)
+  local per = cols * math.floor((H - 3 - top) / 4)
+  local pages = math.max(1, math.ceil(#list / per))
+  pageNo = math.min(pageNo, pages)
+  for i = 1, per do
+    local n = list[(pageNo - 1) * per + i]
+    if n then draw(n, 2 + (i - 1) % cols * 19, top + math.floor((i - 1) / cols) * 4) end
+  end
+  if pages > 1 then
+    local x = button(W - 20, H - 2, " < ", "0", "7", function() pageNo = math.max(1, pageNo - 1) end)
+    put(x, H - 1, pageNo .. "/" .. pages, "0")
+    button(W - 5, H - 2, " > ", "0", "7", function() pageNo = pageNo + 1 end)
+  end
+end
+local function search() lookAgain = 0 end
+local function drawFarms()
+  put(2, 7, #farms .. " farms make " .. commas(st.makes) .. " rods per second, " .. st.full .. " full, " .. st.lows .. " empty", "0")
+  local best = 0
+  for _, n in ipairs(farms) do best = math.max(best, seen[n] and seen[n].rate or 0) end
+  tiles(farms, 9, function(n, x, y)
+    local f = seen[n] or {}
+    local c = not f.rate and "8" or f.full and "5" or f.rate < best / 2 and "e" or f.low and "1" or "0"
+    box(x, y, 18, 3, "7")
+    put(x + 1, y, num(n), "8")
+    local rate = f.rate and (f.full and ">" or "") .. math.floor(f.rate + 0.5) .. "/s" or "..."
+    put(x + 17 - #rate, y, rate, c)
+    put(x + 1, y + 1, (" "):rep(16), "0", "f")
+    put(x + 1, y + 1, (" "):rep(math.floor((f.have or 0) / FULL * 16 + 0.5)), "0", c == "0" and "9" or c)
+    put(x + 1, y + 2, math.floor((f.have or 0) / 64) .. " of 42 stacks", "8")
+  end)
+  button(2, H - 2, lookAgain == 0 and "Looking..." or "Find new", "0", "7", search)
+  local x = 16
+  for _, q in ipairs({ { "full", "5" }, { "empty", "1" }, { "slow", "e" } }) do put(x, H - 1, q[1], q[2]) x = x + #q[1] + 2 end
+end
+local function drawCondensers()
+  local list = {}
+  for _, n in ipairs(makers) do list[#list + 1] = n end
+  for n in pairs(info) do if not isMaker[n] then list[#list + 1] = n end end
+  table.sort(list, function(a, b)
+    if isMaker[a] ~= isMaker[b] then return isMaker[a] or false end
+    return tonumber(num(a)) < tonumber(num(b))
+  end)
+  put(2, 7, #makers .. " furnace condensers in use. Tap one to add or remove it.", "0")
+  tiles(list, 9, function(n, x, y)
+    local on = isMaker[n]
+    local r, note = on and commas(st.each[n] or 0) .. "/s" or "off", wrong[n] or on and "" or info[n]
+    box(x, y, 18, 3, on and (wrong[n] and "e" or "d") or "7")
+    put(x + 1, y, num(n), on and "0" or "8")
+    put(x + 17 - #r, y, r, on and "0" or "8")
+    if on and not wrong[n] then
+      put(x + 1, y + 1, (" "):rep(16), "0", "f")
+      put(x + 1, y + 1, (" "):rep(math.floor(math.min(1, (st.each[n] or 0) / 1280) * 16 + 0.5)), "0", "5")
+      put(x + 1, y + 2, math.floor((st.each[n] or 0) / 12.8 + 0.5) .. "% used", "0")
+    else put(x + 1, y + 1, note:sub(1, 16), on and "0" or "8") end
+    buttons[#buttons + 1] = { x, y, x + 17, y + 2, function() toggle(n) end }
+  end)
+  button(2, H - 2, lookAgain == 0 and "Looking..." or "Find new", "0", "7", search)
+end
+local function drawMonitor()
+  if not mon then return end
+  buttons, T, F, B = {}, {}, {}, {}
+  for y = 1, H do
+    T[y], F[y], B[y] = {}, {}, {}
+    for x = 1, W do T[y][x], F[y][x], B[y][x] = " ", "0", "f" end
+  end
+  box(1, 1, W, 3, "7")
+  local x = 1
+  for _, q in ipairs({ { "overview", "Overview" }, { "farms", "Farms" }, { "condensers", "Condensers" } }) do
+    x = button(x, 1, " " .. q[2] .. " ", tab == q[1] and "f" or "0", tab == q[1] and "4" or "7", function() tab, pageNo = q[1], 1 end)
+  end
+  button(W - 6, 1, cfg.paused and " OFF " or " ON  ", "0", cfg.paused and "e" or "d", function() cfg.paused = not cfg.paused or nil save() end)
+  put(2, 5, state:sub(1, W - 2), state == "Making furnaces" and "5" or "1");
+  (tab == "farms" and drawFarms or tab == "condensers" and drawCondensers or drawOverview)()
+  for y = 1, H do
+    local t, f, b = table.concat(T[y]), table.concat(F[y]), table.concat(B[y])
+    if drawn[y] ~= t .. f .. b then       -- only send rows that changed
+      mon.setCursorPos(1, y)
+      mon.blit(t, f, b)
+      drawn[y] = t .. f .. b
+    end
+  end
+end
+local onMonitor = term.current and term.current().setTextScale   -- started with "monitor top factory"
+local function show()
+  if not st.rods then stats() end
+  if not (onMonitor and mon) then if page == "farms" then showFarms() else showMain() end end
+  if not pcall(drawMonitor) then mon = nil end      -- monitor was broken or changed, found again at the next round
+end
 local function work()
   while true do
     local ok, err = pcall(step)
@@ -342,14 +575,28 @@ local function work()
       if tostring(err):find("Terminated") then error(err, 0) end
       state = tostring(err)
     end
+    stats()
+    if not mon then pcall(findMonitor) end
     show()
     sleep(ok and 1 or 5)
   end
 end
 local function keyboard()
   while true do
-    local _, c = os.pullEvent("char")
-    if c:lower() == "f" then page = page == "main" and "farms" or "main" show() end
+    local e, a, x, y = os.pullEvent()
+    if e == "char" and a:lower() == "f" then page = page == "main" and "farms" or "main" show()
+    elseif (e == "monitor_resize" or e == "peripheral_detach") and a == monName then mon = nil
+    elseif e == "peripheral" and peripheral.getType(a) == "monitor" then mon = nil
+    elseif e == "monitor_touch" and a == monName and mon then
+      for _, b in ipairs(buttons) do
+        if x >= b[1] and x <= b[3] and y >= b[2] and y <= b[4] then
+          b[5]()
+          stats()
+          show()
+          break
+        end
+      end
+    end
   end
 end
 parallel.waitForAny(work, keyboard)
