@@ -1,0 +1,49 @@
+import sys; sys.path.insert(0,'tools')
+import lupa.luajit21 as l
+from test import MOCK
+S=open('factory.lua').read(); bad=0
+def ok(c,m):
+    global bad; print(('PASS ' if c else 'FAIL ')+m); bad+=not c
+W=r'''
+C={} U={} answers={} out={} term.write=function() end calls=0
+write=function(s) out[#out+1]=s end read=function() return table.remove(answers,1) end
+local function tick() calls=calls+1 local i=os.startTimer(0.05) repeat local e,x=os.pullEvent() until e=='timer' and x==i end
+function farm(n,c) local t={} C['projecte:condenser_mk2_'..n]=t for s=43,42+c do t[s]={name='minecraft:blaze_rod',damage=0,count=64} end t.farm=true end
+function maker(n) C['projecte:condenser_mk2_'..n]={emc=0} end
+function unitn(n,name,c) U['industrialforegoing:black_hole_unit_'..n]={item=name and {name=name,damage=0,count=c}} end
+COST=6510
+function world() for _,t in pairs(C) do if t.farm then for s=43,84 do t[s]={name='minecraft:blaze_rod',damage=0,count=64} end elseif t.emc then
+  for s=1,42 do if t[s] then t.emc=t.emc+t[s].count t[s]=nil end end
+  while t.emc>=COST do t.emc=t.emc-COST for s=43,84 do if not t[s] then t[s]={name='projecte:rm_furnace',damage=0,count=1} break elseif t[s].count<64 then t[s].count=t[s].count+1 break end end end end end end
+peripheral={getNames=function() local r={'left'} for n in pairs(C) do r[#r+1]=n end for n in pairs(U) do r[#r+1]=n end return r end,isPresent=function(n) return (C[n] or U[n])~=nil end,
+call=function(n,m,a,b) tick() local c,u=C[n],U[n]
+ if m=='list' then if u then return u.item and {{name=u.item.name,damage=0,count=u.item.count}} or {} end local r={} for s=1,84 do if c[s] then r[s]={name=c[s].name,damage=0,count=c[s].count} end end return r end
+ if m=='pushItems' then assert(b>=43,'took from input') local i=c[b] if not i then return 0 end
+  if U[a] then local t=U[a] if t.item and t.item.name~=i.name then return 0 end local k=i.count t.item=t.item or {name=i.name,damage=0,count=0} t.item.count=t.item.count+k c[b]=nil return k end
+  for s=1,42 do if not C[a][s] then local k=i.count C[a][s]={name=i.name,damage=0,count=k} c[b]=nil return k end end return 0 end error(m) end}
+'''
+def new():
+    L=l.LuaRuntime(encoding='latin1'); L.eval('function(s) return loadstring(s)(51,19) end')(MOCK); L.execute(W); return L,L.globals()
+def rods(g,n): return sum(v.count for k,v in g.C['projecte:condenser_mk2_%d'%n].items() if isinstance(k,int))
+def go(L,g,sec,refill=True):
+    for _ in range(sec):
+        g.step(1)
+        if refill: g.world()
+def text(g): return '\n'.join(list(g.logs.values())[-12:])
+L,g=new()
+for n in range(218,236): g.farm(n,42)
+g.maker(239); g.unitn(1,'ic2:x',5); g.unitn(2)
+for a in ('5','218','239'): L.execute(f"answers[#answers+1]='{a}'")
+g.start(S); go(L,g,60)
+T='\n'.join(g.logs.values()); ok('no condenser with that number' in T and 'That one makes blaze rods' in T,'setup refuses wrong numbers'); ok('239: nothing yet' in T,'setup lists the empty condenser')
+ok('Farms:      18' in text(g),'finds 18 farms')
+ok(g.U['industrialforegoing:black_hole_unit_2'].item.name=='projecte:rm_furnace' and g.U['industrialforegoing:black_hole_unit_1'].item.count==5,'furnaces go to a free unit, other unit untouched')
+c=g.calls; go(L,g,100); print('calls per second',(g.calls-c)/100); ok((g.calls-c)/100<12,'light on the server')
+L2,h=new(); h.farm(1,14); h.maker(2); h.unitn(1); L2.execute("answers={'2'}"); h.start(S); go(L2,h,60,False); ok(rods(h,1)==640,'leaves 10 stacks in the farm')
+L3,q=new(); [q.farm(n,42) for n in (1,2,3)]; q.maker(9); q.unitn(4,'projecte:rm_furnace',998); q.unitn(5); L3.execute("answers={'9'}"); q.start(S); go(L3,q,200)
+n=q.U['industrialforegoing:black_hole_unit_4'].item.count; ok(1000<=n<=1003 and q.U['industrialforegoing:black_hole_unit_5'].item is None and 'Goal reached' in text(q),f'uses the existing unit and stops at the goal ({n})')
+m=text(q); print(m); go(L3,q,60); ok('Goal reached' in text(q) and q.U['industrialforegoing:black_hole_unit_4'].item.count==n,'rests'); L3.execute("events[#events+1]={'terminate'}"); 
+try: r=q.step(2)
+except Exception as e: r='dead' if 'Terminated' in str(e) else str(e)
+ok(r=='dead','Ctrl+T stops')
+print('FAILED',bad); print(text(g))

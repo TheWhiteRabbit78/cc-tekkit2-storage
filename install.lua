@@ -1,12 +1,15 @@
 -- STORAGE installer / updater
 --   wget run https://raw.githubusercontent.com/TheWhiteRabbit78/cc-tekkit2-storage/main/install.lua
 -- Same command on the base computer and on the pocket computer.
+--   Factory computer: same command with  factory  at the end, update with factory-update
 -- Run storage-update again any time to get the latest version.
 
 local REPO = "TheWhiteRabbit78/cc-tekkit2-storage"
 local DEST = "/cc-storage/"
-local MAIN = pocket and "pocket.lua" or "storage.lua"
-local FILES = pocket and { "pocket.lua" } or { "storage.lua", "icons.lua" }
+local factory = (...) == "factory"
+local NAME = factory and "factory" or "storage"
+local MAIN = factory and "factory.lua" or pocket and "pocket.lua" or "storage.lua"
+local FILES = (factory or pocket) and { MAIN } or { "storage.lua", "icons.lua" }
 
 if not http then error("HTTP is disabled on this server", 0) end
 
@@ -41,6 +44,9 @@ for _, n in ipairs(FILES) do got[n] = get(n) print("  " .. n) end
 local installer = get("install.lua")
 if not fs.exists(DEST) then fs.makeDir(DEST) end
 for n, s in pairs(got) do write(DEST .. n, s) end
-write("/storage", 'shell.run("' .. DEST .. MAIN .. '", ...)\n')
-write("/storage-update", installer)
-print("Done. Run: storage")
+write("/" .. NAME, 'shell.run("' .. DEST .. MAIN .. '", ...)\n')
+if factory then
+  write(DEST .. "install.lua", installer)
+  write("/factory-update", 'shell.run("' .. DEST .. 'install.lua", "factory")\n')
+else write("/storage-update", installer) end
+print("Done. Run: " .. NAME)
